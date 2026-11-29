@@ -1,0 +1,119 @@
+import { useEffect, useRef, useState } from 'react'
+import { ContrastIcon, DownloadIcon, KebabIcon, UploadIcon } from './Icons'
+
+export type Theme = 'system' | 'light' | 'dark'
+
+interface Props {
+  count: number
+  theme: Theme
+  onTheme: (t: Theme) => void
+  onExport: () => void
+  onImport: (file: File) => void
+}
+
+function formatBytes(n: number) {
+  if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`
+  if (n < 1024 ** 3) return `${(n / 1024 / 1024).toFixed(1)} MB`
+  return `${(n / 1024 ** 3).toFixed(2)} GB`
+}
+
+export function Menu({ count, theme, onTheme, onExport, onImport }: Props) {
+  const [open, setOpen] = useState(false)
+  const [usage, setUsage] = useState('')
+  const ref = useRef<HTMLDivElement>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    navigator.storage
+      ?.estimate?.()
+      .then((e) => e.usage != null && setUsage(formatBytes(e.usage)))
+      .catch(() => {})
+    const onDown = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    document.addEventListener('pointerdown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  return (
+    <div className="menu" ref={ref}>
+      <button
+        type="button"
+        className="btn btn-icon"
+        aria-label="Library menu"
+        aria-expanded={open}
+        aria-haspopup="menu"
+        onClick={() => setOpen(!open)}
+      >
+        <KebabIcon />
+      </button>
+      <input
+        ref={fileRef}
+        type="file"
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0]
+          if (f) onImport(f)
+          e.target.value = ''
+        }}
+      />
+      {open && (
+        <div className="menu-pop" role="menu">
+          <div className="menu-head">
+            {count} {count === 1 ? 'entry' : 'entries'}
+            {usage && <> · {usage} on this device</>}
+          </div>
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            disabled={!count}
+            onClick={() => {
+              setOpen(false)
+              onExport()
+            }}
+          >
+            <DownloadIcon /> Export library
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            onClick={() => {
+              setOpen(false)
+              fileRef.current?.click()
+            }}
+          >
+            <UploadIcon /> Import library
+          </button>
+          <div className="menu-sep" />
+          <div className="menu-theme">
+            <ContrastIcon />
+            <span>Theme</span>
+            <div className="segmented" role="radiogroup" aria-label="Theme">
+              {(['system', 'light', 'dark'] as Theme[]).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  role="radio"
+                  aria-checked={theme === t}
+                  className={theme === t ? 'is-on' : ''}
+                  onClick={() => onTheme(t)}
+                >
+                  {t[0].toUpperCase() + t.slice(1)}
+                </button>
+              ))}
+            </div>
+          </div>
+          <p className="menu-note">Export on one device, import on the other. Newer edits win, nothing gets deleted.</p>
+        </div>
+      )}
+    </div>
+  )
+}
