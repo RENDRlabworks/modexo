@@ -6,8 +6,8 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Plugin } from 'vite'
-import { isAuthed } from '../api/_lib/auth'
-import { handleLibrary, handleSession, isMediaPath, type Store } from '../api/_lib/library'
+import { isAuthed } from '../api/_lib/auth.ts'
+import { handleLibrary, handleSession, isMediaPath, type Store } from '../api/_lib/library.ts'
 
 const ROOT = path.resolve('.modexo-dev/blob')
 const file = (p: string) => {
