@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { ContrastIcon, DownloadIcon, KebabIcon, UploadIcon } from './Icons'
+import type { SyncStatus } from '../sync'
+import { describeSync } from './SyncButton'
+import { CloudIcon, ContrastIcon, DownloadIcon, KebabIcon, SyncIcon, UploadIcon } from './Icons'
 
 export type Theme = 'system' | 'light' | 'dark'
 
@@ -9,6 +11,10 @@ interface Props {
   onTheme: (t: Theme) => void
   onExport: () => void
   onImport: (file: File) => void
+  sync: SyncStatus
+  onSyncNow: () => void
+  onSignIn: () => void
+  onSignOut: () => void
 }
 
 function formatBytes(n: number) {
@@ -17,7 +23,8 @@ function formatBytes(n: number) {
   return `${(n / 1024 ** 3).toFixed(2)} GB`
 }
 
-export function Menu({ count, theme, onTheme, onExport, onImport }: Props) {
+export function Menu({ count, theme, onTheme, onExport, onImport, sync, onSyncNow, onSignIn, onSignOut }: Props) {
+  const signedIn = ['synced', 'syncing', 'offline', 'error'].includes(sync.state)
   const [open, setOpen] = useState(false)
   const [usage, setUsage] = useState('')
   const ref = useRef<HTMLDivElement>(null)
@@ -69,6 +76,51 @@ export function Menu({ count, theme, onTheme, onExport, onImport }: Props) {
             {count} {count === 1 ? 'entry' : 'entries'}
             {usage && <> · {usage} on this device</>}
           </div>
+          {sync.state !== 'unavailable' && sync.state !== 'checking' && (
+            <>
+              <div className="menu-status">{describeSync(sync)}</div>
+              {signedIn ? (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="menu-item"
+                    disabled={sync.state === 'syncing'}
+                    onClick={() => {
+                      setOpen(false)
+                      onSyncNow()
+                    }}
+                  >
+                    <SyncIcon /> Sync now
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="menu-item"
+                    onClick={() => {
+                      setOpen(false)
+                      onSignOut()
+                    }}
+                  >
+                    <CloudIcon /> Sign out of sync
+                  </button>
+                </>
+              ) : sync.state === 'signed-out' ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="menu-item"
+                  onClick={() => {
+                    setOpen(false)
+                    onSignIn()
+                  }}
+                >
+                  <CloudIcon /> Sign in to sync
+                </button>
+              ) : null}
+              <div className="menu-sep" />
+            </>
+          )}
           <button
             type="button"
             role="menuitem"
@@ -111,7 +163,7 @@ export function Menu({ count, theme, onTheme, onExport, onImport }: Props) {
               ))}
             </div>
           </div>
-          <p className="menu-note">Export on one device, import on the other. Newer edits win, nothing gets deleted.</p>
+          <p className="menu-note">Export saves a backup file of the whole library. Importing one merges it in: newer edits win, nothing gets deleted.</p>
         </div>
       )}
     </div>

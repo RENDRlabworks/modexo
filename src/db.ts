@@ -1,19 +1,19 @@
-import type { Entry } from './types'
+import type { Entry, Tombstone } from './types'
 
 const DB_NAME = 'modexo'
 const STORE = 'entries'
+const TOMBS = 'tombstones'
 
 let dbPromise: Promise<IDBDatabase> | null = null
 
 function open(): Promise<IDBDatabase> {
   if (!dbPromise) {
     dbPromise = new Promise((resolve, reject) => {
-      const req = indexedDB.open(DB_NAME, 1)
+      const req = indexedDB.open(DB_NAME, 2)
       req.onupgradeneeded = () => {
         const db = req.result
-        if (!db.objectStoreNames.contains(STORE)) {
-          db.createObjectStore(STORE, { keyPath: 'id' })
-        }
+        if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'id' })
+        if (!db.objectStoreNames.contains(TOMBS)) db.createObjectStore(TOMBS, { keyPath: 'id' })
       }
       req.onsuccess = () => resolve(req.result)
       req.onerror = () => reject(req.error)
@@ -22,12 +22,16 @@ function open(): Promise<IDBDatabase> {
   return dbPromise
 }
 
-function tx<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T> | void): Promise<T> {
+function tx<T>(
+  mode: IDBTransactionMode,
+  run: (store: IDBObjectStore) => IDBRequest<T> | void,
+  storeName = STORE,
+): Promise<T> {
   return open().then(
     (db) =>
       new Promise<T>((resolve, reject) => {
-        const t = db.transaction(STORE, mode)
-        const req = run(t.objectStore(STORE))
+        const t = db.transaction(storeName, mode)
+        const req = run(t.objectStore(storeName))
         t.oncomplete = () => resolve(req ? req.result : (undefined as T))
         t.onerror = () => reject(t.error)
         t.onabort = () => reject(t.error ?? new Error('Transaction aborted'))
@@ -52,10 +56,34 @@ export function putMany(entries: Entry[]): Promise<void> {
   })
 }
 
-export function remove(id: string): Promise<void> {
+export function removeMany(ids: string[]): Promise<void> {
   return tx('readwrite', (s) => {
-    s.delete(id)
+    for (const id of ids) s.delete(id)
   })
+}
+
+export function getTombstones(): Promise<Tombstone[]> {
+  return tx<Tombstone[]>('readonly', (s) => s.getAll(), TOMBS)
+}
+
+export function putTombstones(items: Tombstone[]): Promise<void> {
+  return tx(
+    'readwrite',
+    (s) => {
+      for (const t of items) s.put(t)
+    },
+    TOMBS,
+  )
+}
+
+export function removeTombstones(ids: string[]): Promise<void> {
+  return tx(
+    'readwrite',
+    (s) => {
+      for (const id of ids) s.delete(id)
+    },
+    TOMBS,
+  )
 }
 
 export function newId(): string {

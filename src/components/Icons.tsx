@@ -105,3 +105,33 @@ export const ArrowLeftIcon = (p: P) => (
     <path d="M13 8H3M7 4 3 8l4 4" />
   </Svg>
 )
+const cloud = 'M4.75 12.75h6.5a3 3 0 0 0 .35-5.98 4 4 0 0 0-7.6.98 2.5 2.5 0 0 0 .75 5z'
+export const CloudIcon = (p: P) => (
+  <Svg {...p}>
+    <path d={cloud} />
+  </Svg>
+)
+export const CloudCheckIcon = (p: P) => (
+  <Svg {...p}>
+    <path d={cloud} />
+    <path d="m6.25 9.5 1.25 1.25 2.25-2.5" />
+  </Svg>
+)
+export const CloudOffIcon = (p: P) => (
+  <Svg {...p}>
+    <path d={cloud} />
+    <path d="M2.5 2.5l11 11" />
+  </Svg>
+)
+export const CloudAlertIcon = (p: P) => (
+  <Svg {...p}>
+    <path d={cloud} />
+    <path d="M8 7.25v1.75M8 10.75v.01" />
+  </Svg>
+)
+export const SyncIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M12.75 6.5A5 5 0 0 0 3.6 5.5M3.25 9.5a5 5 0 0 0 9.15 1" />
+    <path d="M3.25 2.75V5.5H6M12.75 13.25V10.5H10" />
+  </Svg>
+)

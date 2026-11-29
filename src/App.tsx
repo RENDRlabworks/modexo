@@ -9,9 +9,12 @@ import { EntryForm } from './components/EntryForm'
 import { FilterBar } from './components/FilterBar'
 import { Menu, type Theme } from './components/Menu'
 import { Toasts, type ToastMsg } from './components/Toast'
+import { SyncButton } from './components/SyncButton'
+import { SignIn } from './components/SignIn'
+import { createSync, type SyncStatus } from './sync'
 import { ImageIcon, PlusIcon, SearchIcon, XIcon } from './components/Icons'
 
-type SheetState = { mode: 'add'; image?: Blob; url?: string } | { mode: 'edit'; id: string } | null
+type SheetState = { mode: 'add'; image?: Blob; url?: string } | { mode: 'edit'; id: string } | { mode: 'signin' } | null
 
 const THEME_KEY = 'modexo:theme'
 const THEME_COLORS = { light: '#ffffff', dark: '#0d1117' }
@@ -48,6 +51,8 @@ function matches(e: Entry, tokens: string[]) {
   return tokens.every((t) => hay.includes(t))
 }
 
+const byNewest = (a: Entry, b: Entry) => b.createdAt - a.createdAt
+
 const isTyping = (el: EventTarget | null) =>
   el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))
 
@@ -67,6 +72,25 @@ export default function App() {
   const state = useRef({ detailId, sheet, entries })
   state.current = { detailId, sheet, entries }
 
+  // Sync reads the live list and writes through apply, which keeps IndexedDB and state in step.
+  const [sync] = useState(() =>
+    createSync({
+      getEntries: () => state.current.entries ?? [],
+      apply: async (upserts, removed) => {
+        if (upserts.length) await db.putMany(upserts)
+        if (removed.length) await db.removeMany(removed)
+        const map = new Map((state.current.entries ?? []).map((e) => [e.id, e]))
+        for (const id of removed) map.delete(id)
+        for (const e of upserts) map.set(e.id, e)
+        const next = Array.from(map.values()).sort(byNewest)
+        state.current.entries = next
+        setEntries(next)
+      },
+    }),
+  )
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(sync.status)
+  useEffect(() => sync.subscribe(setSyncStatus), [sync])
+
   const toast = useCallback((text: string, tone?: 'error') => {
     const id = Date.now() + Math.random()
     setToasts((t) => [...t.slice(-2), { id, text, tone }])
@@ -83,6 +107,24 @@ export default function App() {
   }, [toast])
 
   useEffect(() => applyTheme(theme), [theme])
+
+  const loaded = entries !== null
+  useEffect(() => {
+    if (!loaded) return
+    sync.init()
+    const onVisible = () => document.visibilityState === 'visible' && sync.syncNow()
+    const onOnline = () => sync.syncNow()
+    const tick = window.setInterval(() => document.visibilityState === 'visible' && sync.syncNow(), 60_000)
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('online', onOnline)
+    window.addEventListener('focus', onVisible)
+    return () => {
+      clearInterval(tick)
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('online', onOnline)
+      window.removeEventListener('focus', onVisible)
+    }
+  }, [loaded, sync])
 
   useEffect(() => {
     document.documentElement.classList.toggle('is-locked', !!(detailId || sheet))
@@ -154,19 +196,30 @@ export default function App() {
         window.scrollTo({ top: 0 })
       }
       if (deleted && id) {
-        db.remove(id)
+        db.removeMany([id])
+          .then(() => db.putTombstones([{ id, updatedAt: Date.now(), synced: false }]))
           .then(() => {
             setEntries((list) => (list ?? []).filter((e) => e.id !== id))
             toast('Entry deleted')
+            sync.request()
           })
           .catch(() => toast('Could not delete this entry.', 'error'))
       }
     },
-    [toast],
+    [toast, sync],
   )
 
   const saveEntry = useCallback(
-    async (entry: Entry) => {
+    async (input: Entry) => {
+      // Keep upload paths for media that did not change, so sync does not upload it again.
+      const prev = (state.current.entries ?? []).find((e) => e.id === input.id)
+      const entry: Entry = {
+        ...input,
+        imagePath: prev && prev.image === input.image ? prev.imagePath : '',
+        thumbPath: prev && prev.thumb === input.thumb ? prev.thumbPath : '',
+        clipPath: prev && input.clip && prev.clip === input.clip ? prev.clipPath : '',
+        syncedAt: prev?.syncedAt,
+      }
       await db.put(entry)
       db.requestPersistence()
       const added = !(state.current.entries ?? []).some((e) => e.id === entry.id)
@@ -185,8 +238,9 @@ export default function App() {
         window.scrollTo({ top: 0, behavior: 'smooth' })
       }
       toast(added ? 'Added to library' : 'Changes saved')
+      sync.request()
     },
-    [activeTags, tokens, toast],
+    [activeTags, tokens, toast, sync],
   )
 
   const doExport = useCallback(async () => {
@@ -216,6 +270,7 @@ export default function App() {
         if (result.toWrite.length) await db.putMany(result.toWrite)
         setEntries(await db.getAll())
         db.requestPersistence()
+        if (result.toWrite.length) sync.request()
         const parts = [
           result.added && `${result.added} new`,
           result.updated && `${result.updated} updated`,
@@ -226,8 +281,15 @@ export default function App() {
         toast((err as Error).message || 'Import failed.', 'error')
       }
     },
-    [entries, toast],
+    [entries, toast, sync],
   )
+
+  const onSyncButton = useCallback(() => {
+    const s = sync.status.state
+    if (s === 'signed-out') setSheet({ mode: 'signin' })
+    else if (s === 'unconfigured') toast('Sync is not set up on the server yet. Add a passcode in Vercel first.', 'error')
+    else sync.syncNow()
+  }, [sync, toast])
 
   // Paste an image or a link anywhere to start a new entry.
   useEffect(() => {
@@ -352,12 +414,22 @@ export default function App() {
               </kbd>
             )}
           </div>
+          <div className="sync-slot">
+            <SyncButton status={syncStatus} onClick={onSyncButton} />
+          </div>
           <Menu
             count={entries?.length ?? 0}
             theme={theme}
             onTheme={setTheme}
             onExport={doExport}
             onImport={doImport}
+            sync={syncStatus}
+            onSyncNow={() => sync.syncNow()}
+            onSignIn={() => setSheet({ mode: 'signin' })}
+            onSignOut={async () => {
+              await sync.signOut()
+              toast('Signed out of sync. Entries on this device stay here.')
+            }}
           />
           <button type="button" className="btn btn-accent add-btn" onClick={() => openAdd()}>
             <PlusIcon />
@@ -442,6 +514,16 @@ export default function App() {
             requestClose()
           }}
           onCopyError={copyError}
+        />
+      )}
+
+      {sheet?.mode === 'signin' && (
+        <SignIn
+          onClose={() => setSheet(null)}
+          onSignIn={async (p) => {
+            await sync.signIn(p)
+            toast('Signed in. Your library is syncing.')
+          }}
         />
       )}
 

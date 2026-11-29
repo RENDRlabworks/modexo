@@ -40,7 +40,7 @@ export function exportLibrary(entries: Entry[]): Blob {
     offset += b.size
     return ref
   }
-  const metas: EntryMeta[] = entries.map((e) => ({
+  const metas: EntryMeta[] = entries.map(({ syncedAt: _s, ...e }) => ({
     ...e,
     image: add(e.image),
     thumb: add(e.thumb),
@@ -97,6 +97,9 @@ export async function readLibrary(file: Blob): Promise<Entry[]> {
     clipW: Number(m.clipW) || 0,
     clipH: Number(m.clipH) || 0,
     clipDuration: Number(m.clipDuration) || 0,
+    imagePath: typeof m.imagePath === 'string' ? m.imagePath : '',
+    thumbPath: typeof m.thumbPath === 'string' ? m.thumbPath : '',
+    clipPath: typeof m.clipPath === 'string' ? m.clipPath : '',
   }))
 }
 

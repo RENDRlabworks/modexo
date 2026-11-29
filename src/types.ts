@@ -18,4 +18,17 @@ export interface Entry {
   clipW: number
   clipH: number
   clipDuration: number
+  /** Remote pathnames once uploaded by sync. Cleared when the matching media changes. */
+  imagePath?: string
+  thumbPath?: string
+  clipPath?: string
+  /** The updatedAt value last confirmed by the sync server. */
+  syncedAt?: number
+}
+
+/** Remembers a local delete until the sync server has it. */
+export interface Tombstone {
+  id: string
+  updatedAt: number
+  synced: boolean
 }
