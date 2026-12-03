@@ -139,6 +139,17 @@ export function EntryForm({ entry, initialImage, initialUrl, allTags, allTech, o
   const urlError = urlTouched && url.trim() && !normalized ? 'Enter a full web address, like dribbble.com/shots/123' : ''
   const canSave = !!image && !!normalized && !imageBusy && !clipBusy && !saving
 
+  // Unsaved changes, so closing asks first. A screenshot that arrived with the form (a paste or drop) is the
+  // starting point, not a change.
+  const fields = JSON.stringify([url, name, tags, files, type, tech, license, dependencies, installCommand, refHtml, refCss, prompts])
+  const baseFields = useRef(fields)
+  const baseImage = useRef<Blob | null | undefined>(entry ? entry.image : initialImage ? undefined : null)
+  if (baseImage.current === undefined && image) baseImage.current = image.image
+  const dirty =
+    fields !== baseFields.current ||
+    (baseImage.current !== undefined && (image?.image ?? null) !== baseImage.current) ||
+    (clip?.clip ?? null) !== (entry?.clip ?? null)
+
   const takeImage = async (file: Blob) => {
     setImageError('')
     setImageBusy(true)
@@ -233,6 +244,7 @@ export function EntryForm({ entry, initialImage, initialUrl, allTags, allTech, o
       title={editing ? 'Edit entry' : 'Add component'}
       onClose={onClose}
       closing={closing}
+      dirty={dirty && !saving}
       footer={
         <>
           <span className="foot-hint">

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { SyncStatus } from '../sync'
-import { describeSync } from './SyncButton'
+import { describeSync, relativeTime } from './SyncButton'
+import { backupIsFresh, isPersisted, lastBackup, NUDGE_AFTER, type Backup } from '../protection'
 import { CloudIcon, ContrastIcon, DownloadIcon, KebabIcon, SettingsIcon, SyncIcon, UploadIcon } from './Icons'
 
 export type Theme = 'system' | 'light' | 'dark'
@@ -46,6 +47,8 @@ export function Menu({
   const signedIn = ['synced', 'syncing', 'offline', 'error'].includes(sync.state)
   const [open, setOpen] = useState(false)
   const [usage, setUsage] = useState('')
+  const [backup, setBackup] = useState<Backup | null>(null)
+  const [persisted, setPersisted] = useState<boolean | null>(null)
   const ref = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
@@ -55,6 +58,8 @@ export function Menu({
       ?.estimate?.()
       .then((e) => e.usage != null && setUsage(formatBytes(e.usage)))
       .catch(() => {})
+    setBackup(lastBackup())
+    isPersisted().then(setPersisted)
     const onDown = (e: PointerEvent) => {
       if (!ref.current?.contains(e.target as Node)) setOpen(false)
     }
@@ -109,8 +114,18 @@ export function Menu({
       {open && (
         <div className="menu-pop" role="menu">
           <div className="menu-head">
-            {count} {count === 1 ? 'entry' : 'entries'}
-            {usage && <> · {usage} on this device</>}
+            <div>
+              {count} {count === 1 ? 'entry' : 'entries'}
+              {usage && <> · {usage} on this device</>}
+            </div>
+            {count > 0 && (
+              <div className={!backup && !signedIn && count >= NUDGE_AFTER ? 'menu-warn' : undefined}>
+                {backup ? `Last backup: ${relativeTime(backup.at)}` : 'No backup yet'}
+              </div>
+            )}
+            {count > 0 && persisted === false && !signedIn && !backupIsFresh(backup) && (
+              <div className="menu-warn">The browser may clear this data when space runs low.</div>
+            )}
           </div>
           {sync.state !== 'unavailable' && sync.state !== 'checking' && (
             <>

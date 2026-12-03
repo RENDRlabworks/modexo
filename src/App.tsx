@@ -17,9 +17,11 @@ import { FilterGroups, NO_FILTERS, filterCount, type Facet, type FilterGroup, ty
 import { Masonry } from './components/Masonry'
 import { ProjectHeader } from './components/ProjectHeader'
 import { TabBar } from './components/TabBar'
+import { BackupNudge } from './components/BackupNudge'
 import { CommandPalette, type Command } from './components/CommandPalette'
 import { Sheet } from './components/Sheet'
 import { createSync, type SyncStatus } from './sync'
+import { lastBackup, recordBackup, recordNudge, requestPersistence, shouldNudge } from './protection'
 import {
   ContrastIcon,
   DownloadIcon,
@@ -142,6 +144,7 @@ export default function App() {
   const [theme, setTheme] = useState<Theme>(readTheme)
   const [freshId, setFreshId] = useState<string | null>(null)
   const [dragging, setDragging] = useState(false)
+  const [nudge, setNudge] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
   const sideSearchRef = useRef<HTMLInputElement>(null)
   const [rail, setRailState] = useState(readRail)
@@ -459,7 +462,7 @@ export default function App() {
         syncedAt: prev?.syncedAt,
       }
       await db.put(entry)
-      db.requestPersistence()
+      requestPersistence()
       const added = !(state.current.entries ?? []).some((e) => e.id === entry.id)
       setEntries((list) => {
         const cur = list ?? []
@@ -501,7 +504,7 @@ export default function App() {
         items: s.addEntryId ? [{ entryId: s.addEntryId, note: '', addedAt: now }] : [],
       }
       await writeProjects([created])
-      db.requestPersistence()
+      requestPersistence()
       if (!s.addEntryId) {
         setActiveProject(created.id)
         setFilters(NO_FILTERS)
@@ -538,16 +541,24 @@ export default function App() {
       const date = new Date().toISOString().slice(0, 10)
       const name = only ? `modexo-${slug(only.name)}-${date}.modexo` : `modexo-${date}.modexo`
       const file = new File([blob], name, { type: 'application/octet-stream' })
+      // Only a whole-library export counts as a backup.
+      const done = () => {
+        if (only) return
+        recordBackup(list.length)
+        setNudge(false)
+      }
       const coarse = matchMedia('(pointer: coarse)').matches
       if (coarse && navigator.canShare?.({ files: [file] })) {
         try {
           await navigator.share({ files: [file], title: only ? `Modexo project: ${only.name}` : 'Modexo library' })
+          done()
           return
         } catch (err) {
           if ((err as Error).name === 'AbortError') return
         }
       }
       downloadBlob(file, name)
+      done()
       toast(`Exported ${list.length} ${list.length === 1 ? 'entry' : 'entries'}`)
     },
     [entries, projects, toast],
@@ -562,7 +573,7 @@ export default function App() {
         if (result.toWrite.length) await db.putMany(result.toWrite)
         await writeProjects(projResult.toWrite)
         setEntries(await db.getAll())
-        db.requestPersistence()
+        requestPersistence()
         if (result.toWrite.length) sync.request()
         const parts = [
           result.added && `${result.added} new`,
@@ -678,6 +689,15 @@ export default function App() {
   const copyError = useCallback(() => toast('Copy failed. Select the text and copy it by hand.', 'error'), [toast])
 
   const signedIn = ['synced', 'syncing', 'offline', 'error'].includes(syncStatus.state)
+
+  // Past 25 entries with no sync and no recent backup, suggest one: once, then at most monthly.
+  const entryCount = entries?.length ?? 0
+  const syncKnown = syncStatus.state !== 'checking'
+  useEffect(() => {
+    if (!syncKnown || nudge || !shouldNudge(entryCount, signedIn)) return
+    recordNudge()
+    setNudge(true)
+  }, [entryCount, signedIn, syncKnown, nudge])
   const tab = sheet?.mode === 'projects' ? 'projects' : searchFocused ? 'search' : 'library'
 
   const commands = useMemo<Command[]>(() => {
@@ -863,6 +883,19 @@ export default function App() {
         </header>
 
         <main className="main">
+          {nudge && !signedIn && (
+            <BackupNudge
+              count={entryCount}
+              backup={lastBackup()}
+              canSync={syncStatus.state === 'signed-out'}
+              onExport={() => doExport()}
+              onSync={() => {
+                setNudge(false)
+                setSheet({ mode: 'signin' })
+              }}
+              onDismiss={() => setNudge(false)}
+            />
+          )}
           {project && (
             <ProjectHeader
               project={project}

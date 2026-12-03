@@ -50,6 +50,10 @@ Locally, `npm run dev` runs the same API against files in `.modexo-dev/` (passco
 
 Menu, then Export library. You get one `.modexo` file holding every entry, image, clip and project. Import library merges a file back in. Useful as a backup or for a device that is not signed in to sync.
 
+The library lives in browser storage, which a browser can clear when space runs low (and Safari can clear after weeks without a visit). Modexo asks the browser to keep it on the first save, and Settings shows how much space it takes and when you last backed up. Once a library passes 25 entries without sync or a backup from the last month, a banner suggests one, then at most once a month while that stays true. Only a whole-library export counts as a backup, not a project export.
+
+Closing the add, edit or project form with unsaved changes asks before discarding them.
+
 Import merges by entry and by project: new ones are added, one edited more recently replaces the older copy, and nothing is ever deleted. Deletions do not travel, so delete on both devices if needed. On phones that support it, Export opens the share sheet so the file can go straight to AirDrop, Files or similar.
 
 ### File format
@@ -74,6 +78,8 @@ Version 2 adds projects and the multi-file entry fields. Version 1 files still i
 | `src/components/ProjectHeader.tsx` | The open project's header |
 | `src/components/ProjectForm.tsx` | New and edit project sheet |
 | `src/bundle.ts` | Builds the Copy for AI Markdown for an entry |
+| `src/protection.ts` | Persistent storage request, last backup record and the backup nudge rules |
+| `src/components/BackupNudge.tsx` | The backup banner above the grid |
 | `src/types.ts` | Entry, project and tombstone shapes |
 | `src/taxonomy.ts` | Component types, licenses and tech suggestions |
 | `src/model.ts` | Upgrades older entries and checks projects read from storage, sync and files |
