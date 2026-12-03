@@ -19,6 +19,8 @@ interface Props {
   placement?: 'down' | 'up'
   /** Shows a labeled trigger instead of an icon-only one. */
   label?: string
+  /** Renders the trigger as a sidebar row. */
+  nav?: boolean
 }
 
 function formatBytes(n: number) {
@@ -39,6 +41,7 @@ export function Menu({
   onSignOut,
   placement = 'down',
   label,
+  nav,
 }: Props) {
   const signedIn = ['synced', 'syncing', 'offline', 'error'].includes(sync.state)
   const [open, setOpen] = useState(false)
@@ -68,13 +71,24 @@ export function Menu({
     <div className={`menu${placement === 'up' ? ' menu-up' : ''}`} ref={ref}>
       <button
         type="button"
-        className={label ? 'btn btn-invisible menu-labeled' : 'btn btn-icon'}
+        className={nav ? `side-row${open ? ' is-on' : ''}` : label ? 'btn btn-invisible menu-labeled' : 'btn btn-icon'}
         aria-label={label ? undefined : 'Library menu'}
         aria-expanded={open}
         aria-haspopup="menu"
+        data-tip={nav ? label : undefined}
+        data-count={nav ? '' : undefined}
         onClick={() => setOpen(!open)}
       >
-        {label ? (
+        {nav ? (
+          <>
+            <span className="side-icon" aria-hidden="true">
+              <SettingsIcon />
+            </span>
+            <span className="side-label" data-lab>
+              {label}
+            </span>
+          </>
+        ) : label ? (
           <>
             <SettingsIcon /> <span>{label}</span>
           </>
