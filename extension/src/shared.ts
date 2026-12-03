@@ -119,7 +119,7 @@ export type ToBackground =
   | { type: 'clip-start'; rect: Rect; viewport: { w: number; h: number }; meta: PageMeta }
   | { type: 'clip-stop'; cancel?: boolean }
   | { type: 'fetch-video'; url: string }
-  | { type: 'open-app'; review?: string }
+  | { type: 'open-app'; review?: string; inbox?: boolean }
   | { type: 'inbox-list' }
   | { type: 'inbox-get'; id: string }
   | { type: 'inbox-remove'; id: string }
@@ -137,6 +137,7 @@ export type ToTab =
   | { type: 'clip-saved'; id: string; count: number; project?: string }
   | { type: 'clip-failed'; error: string }
   | { type: 'review'; id: string }
+  | { type: 'inbox' }
 
 /** Messages sent to the offscreen recorder. */
 export type ToOffscreen =

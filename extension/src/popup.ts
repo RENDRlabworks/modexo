@@ -8,9 +8,12 @@ function showError(text: string) {
   e.hidden = false
 }
 
+let count = 0
+
 async function refresh() {
   try {
     const s = await send<{ recording: number | null; count: number }>({ type: 'status' })
+    count = s.count
     $('recording').hidden = s.recording === null
     $('count').textContent = s.count ? `${s.count} in your inbox` : 'Inbox is empty'
     $('open').textContent = s.count ? 'Review in Modexo' : 'Open Modexo'
@@ -38,7 +41,8 @@ $('stop').onclick = async () => {
 }
 $('open').onclick = async () => {
   try {
-    await send({ type: 'open-app' })
+    // With captures waiting, land on the inbox instead of the library.
+    await send({ type: 'open-app', inbox: count > 0 })
     window.close()
   } catch (err) {
     showError((err as Error).message)
