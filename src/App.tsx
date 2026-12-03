@@ -22,6 +22,8 @@ import { CommandPalette, type Command } from './components/CommandPalette'
 import { SearchTips } from './components/SearchTips'
 import { Sheet } from './components/Sheet'
 import { createSync, type SyncStatus } from './sync'
+import { createFolderSync, folderOn, folderSupported, type FolderStatus, type FolderSync } from './folder'
+import { FolderSheet } from './components/FolderSheet'
 import { parseQuery, search, type Result } from './search'
 import type { Draft, MergeParts } from './draft'
 import * as ext from './extension'
@@ -62,6 +64,7 @@ type SheetState =
   | { mode: 'projects' }
   | { mode: 'filters' }
   | { mode: 'ai' }
+  | { mode: 'folder' }
   | null
 
 const THEME_KEY = 'modexo:theme'
@@ -174,35 +177,56 @@ export default function App() {
   const state = useRef({ detailId, sheet, entries, projects, palette })
   state.current = { detailId, sheet, entries, projects, palette }
 
-  // Sync reads the live list and writes through apply, which keeps IndexedDB and state in step.
-  const [sync] = useState(() =>
-    createSync({
-      getEntries: () => state.current.entries ?? [],
-      apply: async (upserts, removed) => {
-        if (upserts.length) await db.putMany(upserts)
-        if (removed.length) await db.removeMany(removed)
-        const map = new Map((state.current.entries ?? []).map((e) => [e.id, e]))
-        for (const id of removed) map.delete(id)
-        for (const e of upserts) map.set(e.id, e)
-        const next = Array.from(map.values()).sort(byNewest)
-        state.current.entries = next
-        setEntries(next)
+  // Sync and the library folder read the live list and write through apply, which keeps IndexedDB and state in
+  // step. Changes one brings in are passed to the other.
+  const [{ sync, folder }] = useState(() => {
+    const getEntries = () => state.current.entries ?? []
+    const getProjects = () => state.current.projects
+    const apply = async (upserts: Entry[], removed: string[]) => {
+      if (upserts.length) await db.putMany(upserts)
+      if (removed.length) await db.removeMany(removed)
+      const map = new Map((state.current.entries ?? []).map((e) => [e.id, e]))
+      for (const id of removed) map.delete(id)
+      for (const e of upserts) map.set(e.id, e)
+      const next = Array.from(map.values()).sort(byNewest)
+      state.current.entries = next
+      setEntries(next)
+    }
+    const applyProjects = async (upserts: Project[], removed: string[]) => {
+      if (upserts.length) await db.putProjects(upserts)
+      if (removed.length) await db.removeProjects(removed)
+      const map = new Map(state.current.projects.map((p) => [p.id, p]))
+      for (const id of removed) map.delete(id)
+      for (const p of upserts) map.set(p.id, p)
+      const next = Array.from(map.values()).sort(byName)
+      state.current.projects = next
+      setProjects(next)
+    }
+    let folder: FolderSync | null = null
+    const sync = createSync({
+      getEntries,
+      getProjects,
+      apply: async (u, r) => {
+        await apply(u, r)
+        folder?.request()
       },
-      getProjects: () => state.current.projects,
-      applyProjects: async (upserts, removed) => {
-        if (upserts.length) await db.putProjects(upserts)
-        if (removed.length) await db.removeProjects(removed)
-        const map = new Map(state.current.projects.map((p) => [p.id, p]))
-        for (const id of removed) map.delete(id)
-        for (const p of upserts) map.set(p.id, p)
-        const next = Array.from(map.values()).sort(byName)
-        state.current.projects = next
-        setProjects(next)
+      applyProjects: async (u, r) => {
+        await applyProjects(u, r)
+        folder?.request()
       },
-    }),
-  )
+    })
+    folder = createFolderSync({ getEntries, getProjects, apply, applyProjects, onPulled: () => sync.request() })
+    return { sync, folder }
+  })
+  /** After a local change: save it to the folder and the sync server, whichever are on. */
+  const requestSync = useCallback(() => {
+    sync.request()
+    folder.request()
+  }, [sync, folder])
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(sync.status)
   useEffect(() => sync.subscribe(setSyncStatus), [sync])
+  const [folderStatus, setFolderStatus] = useState<FolderStatus>(folder.status)
+  useEffect(() => folder.subscribe(setFolderStatus), [folder])
 
   const toast = useCallback((text: string, tone?: 'error') => {
     const id = Date.now() + Math.random()
@@ -230,9 +254,14 @@ export default function App() {
   useEffect(() => {
     if (!loaded) return
     sync.init()
-    const onVisible = () => document.visibilityState === 'visible' && sync.syncNow()
+    void folder.init()
+    const both = () => {
+      sync.syncNow()
+      folder.syncNow()
+    }
+    const onVisible = () => document.visibilityState === 'visible' && both()
     const onOnline = () => sync.syncNow()
-    const tick = window.setInterval(() => document.visibilityState === 'visible' && sync.syncNow(), 60_000)
+    const tick = window.setInterval(() => document.visibilityState === 'visible' && both(), 60_000)
     document.addEventListener('visibilitychange', onVisible)
     window.addEventListener('online', onOnline)
     window.addEventListener('focus', onVisible)
@@ -242,7 +271,7 @@ export default function App() {
       window.removeEventListener('online', onOnline)
       window.removeEventListener('focus', onVisible)
     }
-  }, [loaded, sync])
+  }, [loaded, sync, folder])
 
   useEffect(() => {
     document.documentElement.classList.toggle('is-locked', !!(detailId || sheet || palette))
@@ -381,7 +410,7 @@ export default function App() {
       const next = Array.from(map.values()).sort(byName)
       state.current.projects = next
       setProjects(next)
-      sync.request()
+      requestSync()
     },
     [sync],
   )
@@ -531,7 +560,7 @@ export default function App() {
                 .map((p) => ({ ...p, items: p.items.filter((i) => i.entryId !== id), updatedAt: now })),
             )
             toast('Entry deleted')
-            sync.request()
+            requestSync()
           })
           .catch(() => toast('Could not delete this entry.', 'error'))
       }
@@ -570,7 +599,7 @@ export default function App() {
         window.scrollTo({ top: 0, behavior: 'smooth' })
       }
       toast(into ? `Added to library and ${into.name}` : added ? 'Added to library' : 'Changes saved')
-      sync.request()
+      requestSync()
     },
     [passes, toast, sync, project, addToProject],
   )
@@ -618,7 +647,7 @@ export default function App() {
     const byId = new Map(changed.map((e) => [e.id, e]))
     setEntries((list) => (list ?? []).map((e) => byId.get(e.id) ?? e))
     toast(`Filled in details on ${changed.length} ${changed.length === 1 ? 'entry' : 'entries'}`)
-    sync.request()
+    requestSync()
   }, [toast, sync])
 
   const saveProject = useCallback(
@@ -660,7 +689,7 @@ export default function App() {
       setProjects(next)
       if (activeProject === id) setActiveProject(null)
       toast('Project deleted. Its components are still in your library.')
-      sync.request()
+      requestSync()
     },
     [activeProject, toast, sync],
   )
@@ -762,7 +791,7 @@ export default function App() {
         await writeProjects(projResult.toWrite)
         setEntries(await db.getAll())
         requestPersistence()
-        if (result.toWrite.length) sync.request()
+        if (result.toWrite.length) requestSync()
         const parts = [
           result.added && `${result.added} new`,
           result.updated && `${result.updated} updated`,
@@ -776,6 +805,26 @@ export default function App() {
     },
     [entries, toast, sync, writeProjects],
   )
+
+  const chooseFolder = useCallback(async () => {
+    try {
+      const name = await folder.choose()
+      if (name) toast(`Saving your library to ${name}`)
+    } catch (err) {
+      toast(`Could not use that folder. ${(err as Error)?.message ?? ''}`.trim(), 'error')
+    }
+  }, [folder, toast])
+  const allowFolder = useCallback(async () => {
+    try {
+      if (!(await folder.allow())) toast('Modexo needs access to the folder to keep saving to it.', 'error')
+    } catch {
+      toast('Modexo needs access to the folder to keep saving to it.', 'error')
+    }
+  }, [folder, toast])
+  const onFolderButton = useCallback(() => {
+    if (folder.status.state === 'needs-permission') void allowFolder()
+    else setSheet({ mode: 'folder' })
+  }, [folder, allowFolder])
 
   const onSyncButton = useCallback(() => {
     const s = sync.status.state
@@ -880,12 +929,13 @@ export default function App() {
 
   // Past 25 entries with no sync and no recent backup, suggest one: once, then at most monthly.
   const entryCount = entries?.length ?? 0
-  const syncKnown = syncStatus.state !== 'checking'
+  const inFolder = folderOn(folderStatus)
+  const syncKnown = syncStatus.state !== 'checking' && folderStatus.state !== 'checking'
   useEffect(() => {
-    if (!syncKnown || nudge || !shouldNudge(entryCount, signedIn)) return
+    if (!syncKnown || nudge || !shouldNudge(entryCount, signedIn || inFolder)) return
     recordNudge()
     setNudge(true)
-  }, [entryCount, signedIn, syncKnown, nudge])
+  }, [entryCount, signedIn, inFolder, syncKnown, nudge])
   const tab = sheet?.mode === 'projects' ? 'projects' : searchFocused ? 'search' : 'library'
 
   const commands = useMemo<Command[]>(() => {
@@ -911,6 +961,18 @@ export default function App() {
       },
       ...(signedIn
         ? [{ id: 'sync', group: 'Actions', label: 'Sync now', icon: <SyncIcon />, run: () => sync.syncNow() }]
+        : []),
+      ...(folderSupported()
+        ? [
+            {
+              id: 'folder',
+              group: 'Actions',
+              label: inFolder ? 'Library folder' : 'Keep library in a folder',
+              keywords: 'folder dropbox icloud google drive storage disk save sync files',
+              icon: <FolderIcon />,
+              run: () => setSheet({ mode: 'folder' }),
+            },
+          ]
         : []),
       ...(project && project.items.length
         ? [
@@ -1005,7 +1067,7 @@ export default function App() {
       })
     }
     return list
-  }, [entries, projects, projectCounts, facets.types, theme, signedIn, sync, openAdd, goHome, doExport, openProject, openDetail, rail, setRail, fillMissing, project, copyProject, downloadForAi])
+  }, [entries, projects, projectCounts, facets.types, theme, signedIn, sync, openAdd, goHome, doExport, openProject, openDetail, rail, setRail, fillMissing, project, copyProject, downloadForAi, inFolder])
 
   const menuProps = {
     count: entries?.length ?? 0,
@@ -1022,6 +1084,8 @@ export default function App() {
     },
     onAiSettings: () => setSheet({ mode: 'ai' }),
     onFillMissing: () => fillMissing(),
+    folder: folderStatus,
+    onFolder: () => setSheet({ mode: 'folder' }),
   }
 
   const filterChips = [
@@ -1049,6 +1113,8 @@ export default function App() {
         searchRef={sideSearchRef}
         sync={syncStatus}
         onSync={onSyncButton}
+        folder={folderStatus}
+        onFolder={onFolderButton}
         settings={<Menu {...menuProps} placement="up" label="Settings" nav />}
       />
 
@@ -1125,11 +1191,16 @@ export default function App() {
         </header>
 
         <main className="main">
-          {nudge && !signedIn && (
+          {nudge && !signedIn && !inFolder && (
             <BackupNudge
               count={entryCount}
               backup={lastBackup()}
               canSync={syncStatus.state === 'signed-out'}
+              canFolder={folderSupported()}
+              onFolder={() => {
+                setNudge(false)
+                setSheet({ mode: 'folder' })
+              }}
               onExport={() => doExport()}
               onSync={() => {
                 setNudge(false)
@@ -1408,6 +1479,20 @@ export default function App() {
           onSave={async (e) => {
             await saveEntry(e)
             settleCapture(sheet.mode === 'add' || sheet.mode === 'edit' ? sheet.captureId : undefined)
+          }}
+          onClose={() => setSheet(null)}
+        />
+      )}
+
+      {sheet?.mode === 'folder' && (
+        <FolderSheet
+          status={folderStatus}
+          onChoose={chooseFolder}
+          onAllow={allowFolder}
+          onSyncNow={() => folder.syncNow()}
+          onStop={async () => {
+            await folder.stop()
+            toast('Stopped saving to the folder. Your library is still here.')
           }}
           onClose={() => setSheet(null)}
         />

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import type { SyncStatus } from '../sync'
-import { describeSync, relativeTime } from './SyncButton'
+import { folderOn, type FolderStatus } from '../folder'
+import { describeFolder, describeSync, relativeTime } from './SyncButton'
 import { backupIsFresh, isPersisted, lastBackup, NUDGE_AFTER, type Backup } from '../protection'
-import { CloudIcon, ContrastIcon, DownloadIcon, KebabIcon, SettingsIcon, SparkleIcon, SyncIcon, UploadIcon } from './Icons'
+import { CloudIcon, ContrastIcon, DownloadIcon, FolderIcon, KebabIcon, SettingsIcon, SparkleIcon, SyncIcon, UploadIcon } from './Icons'
 
 export type Theme = 'system' | 'light' | 'dark'
 
@@ -18,6 +19,8 @@ interface Props {
   onSignOut: () => void
   onAiSettings: () => void
   onFillMissing: () => void
+  folder: FolderStatus
+  onFolder: () => void
   /** Opens upward, for a trigger at the bottom of the screen. */
   placement?: 'down' | 'up'
   /** Shows a labeled trigger instead of an icon-only one. */
@@ -44,11 +47,15 @@ export function Menu({
   onSignOut,
   onAiSettings,
   onFillMissing,
+  folder,
+  onFolder,
   placement = 'down',
   label,
   nav,
 }: Props) {
   const signedIn = ['synced', 'syncing', 'offline', 'error'].includes(sync.state)
+  const inFolder = folderOn(folder)
+  const safe = signedIn || inFolder
   const [open, setOpen] = useState(false)
   const [usage, setUsage] = useState('')
   const [backup, setBackup] = useState<Backup | null>(null)
@@ -123,14 +130,35 @@ export function Menu({
               {usage && <> · {usage} on this device</>}
             </div>
             {count > 0 && (
-              <div className={!backup && !signedIn && count >= NUDGE_AFTER ? 'menu-warn' : undefined}>
+              <div className={!backup && !signedIn && count >= NUDGE_AFTER && !inFolder ? 'menu-warn' : undefined}>
                 {backup ? `Last backup: ${relativeTime(backup.at)}` : 'No backup yet'}
               </div>
             )}
-            {count > 0 && persisted === false && !signedIn && !backupIsFresh(backup) && (
+            {count > 0 && persisted === false && !safe && !backupIsFresh(backup) && (
               <div className="menu-warn">The browser may clear this data when space runs low.</div>
             )}
           </div>
+          {folder.state !== 'unsupported' && folder.state !== 'checking' && (
+            <>
+              {inFolder && (
+                <div className="menu-status">
+                  {folder.name}: {describeFolder(folder)}
+                </div>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                className="menu-item"
+                onClick={() => {
+                  setOpen(false)
+                  onFolder()
+                }}
+              >
+                <FolderIcon /> {inFolder ? 'Library folder' : 'Keep library in a folder'}
+              </button>
+              <div className="menu-sep" />
+            </>
+          )}
           {sync.state !== 'unavailable' && sync.state !== 'checking' && (
             <>
               <div className="menu-status">{describeSync(sync)}</div>

@@ -155,7 +155,7 @@ const MEDIA_EXT: Record<string, string> = {
   'video/mp4': 'mp4',
   'video/quicktime': 'mov',
 }
-const extOf = (b: Blob, fallback: string) => MEDIA_EXT[b.type.split(';')[0]] ?? fallback
+export const extOf = (b: Blob, fallback: string) => MEDIA_EXT[b.type.split(';')[0]] ?? fallback
 
 const CODE_EXT: Record<string, string> = {
   xml: 'html',
@@ -196,33 +196,40 @@ async function bytes(b: Blob) {
   return new Uint8Array(await b.arrayBuffer())
 }
 
-/** One entry's folder: README.md, screenshot, clip, code files and the reference. */
-async function entryFolder(e: Entry, dir: string, note?: string): Promise<ZipFile[]> {
+/**
+ * One entry's folder, with paths relative to it: README.md, screenshot, clip, code files and the reference.
+ * The library folder (see folder.ts) stores each component the same way.
+ */
+export async function entryFiles(e: Entry, note?: string): Promise<ZipFile[]> {
   const out: ZipFile[] = []
   const date = new Date(e.updatedAt)
   const screenshot = `screenshot.${extOf(e.image, 'png')}`
-  out.push({ path: `${dir}/${screenshot}`, data: await bytes(e.image), date })
+  out.push({ path: screenshot, data: await bytes(e.image), date })
   let clip: string | undefined
   if (e.clip) {
     clip = `clip.${extOf(e.clip, 'webm')}`
-    out.push({ path: `${dir}/${clip}`, data: await bytes(e.clip), date })
+    out.push({ path: clip, data: await bytes(e.clip), date })
   }
   const names = codeFileNames(e.files)
   const files = names.map((n) => `files/${n}`)
-  e.files.forEach((f, i) => out.push({ path: `${dir}/${files[i]}`, data: f.content.replace(/\s*$/, '\n'), date }))
+  e.files.forEach((f, i) => out.push({ path: files[i], data: f.content.replace(/\s*$/, '\n'), date }))
   let html: string | undefined
   let css: string | undefined
   if (e.reference?.html) {
     html = 'reference/reference.html'
-    out.push({ path: `${dir}/${html}`, data: e.reference.html, date })
+    out.push({ path: html, data: e.reference.html, date })
   }
   if (e.reference?.css) {
     css = 'reference/reference.css'
-    out.push({ path: `${dir}/${css}`, data: e.reference.css, date })
+    out.push({ path: css, data: e.reference.css, date })
   }
   const readme = entryBundle(e, { note, folder: { screenshot, clip, files, html, css } })
-  out.unshift({ path: `${dir}/README.md`, data: readme, date })
+  out.unshift({ path: 'README.md', data: readme, date })
   return out
+}
+
+async function entryFolder(e: Entry, dir: string, note?: string): Promise<ZipFile[]> {
+  return (await entryFiles(e, note)).map((f) => ({ ...f, path: `${dir}/${f.path}` }))
 }
 
 export async function entryZip(e: Entry): Promise<{ blob: Blob; name: string }> {

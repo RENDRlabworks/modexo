@@ -3407,3 +3407,60 @@ mark {
   height: 30px;
   font-size: 13px;
 }
+
+/* Library folder --------------------------------------------------------- */
+.folder-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-subtle);
+}
+.folder-card-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--accent-tint);
+  color: var(--accent-text);
+}
+.folder-card.is-needs-permission .folder-card-icon,
+.folder-card.is-error .folder-card-icon {
+  background: var(--chip);
+  color: var(--fg-muted);
+}
+.folder-card-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.35;
+}
+.folder-card-text b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.folder-card-text small {
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.folder-card.is-error .folder-card-text small {
+  color: var(--danger);
+}
+.folder-points {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--fg-muted);
+}
+.side-presence.is-needs-permission {
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--side-bg), 0 0 0 3px var(--accent-ring);
+}
