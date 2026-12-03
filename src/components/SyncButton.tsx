@@ -1,4 +1,5 @@
 import type { SyncStatus } from '../sync'
+import type { FolderStatus } from '../folder'
 import { CloudAlertIcon, CloudCheckIcon, CloudIcon, CloudOffIcon, SyncIcon } from './Icons'
 
 export function relativeTime(t: number) {
@@ -26,6 +27,21 @@ export function describeSync(s: SyncStatus): string {
       return s.message ? `Sync failed: ${s.message}` : 'Sync failed'
     case 'unconfigured':
       return 'Sync is not set up on the server yet'
+    default:
+      return ''
+  }
+}
+
+export function describeFolder(s: FolderStatus): string {
+  switch (s.state) {
+    case 'syncing':
+      return s.total ? `Saving ${Math.min(s.done + 1, s.total)} of ${s.total}` : 'Checking the folder'
+    case 'synced':
+      return s.lastSync ? `Saved ${relativeTime(s.lastSync)}` : 'Saved'
+    case 'needs-permission':
+      return 'Allow access to keep saving'
+    case 'error':
+      return s.message || 'Could not save to the folder'
     default:
       return ''
   }

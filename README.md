@@ -51,7 +51,35 @@ The extension in `extension/` captures from any page in Chrome, Arc, Edge or Bra
 - **Where the app lives**: the extension talks to `https://modexo.dev` by default. If you run your own copy, set its address in the extension's settings, and the extension asks for access to that one site.
 - **Permissions**: the extension only touches a page when you start a capture there (`activeTab`), records only the tab you started from (`tabCapture`), and sends captures nowhere but the Modexo app.
 
+## Library folder
+
+The main way to keep a library safe and on more than one computer. In Settings, choose **Keep library in a folder** and pick a folder, ideally inside Dropbox, iCloud Drive or Google Drive so their apps carry it to your other computers. Choose the same folder on another computer and the two libraries merge. Works in Chrome, Edge, Arc and Brave on a computer; phones use backup files or the passcode sync below.
+
+```
+Modexo/
+  modexo.json                    marks the folder as a Modexo library
+  components/
+    glow-button-3f9a2c1b/        one folder per component, the same as Download for AI
+      entry.json                 what Modexo reads back
+      README.md, screenshot.png, thumb.webp, clip.webm, files/..., reference/...
+  projects/launch-site-8d01e7aa.json
+  deleted/<id>.json              deletes, so other computers remove them too
+```
+
+How it behaves:
+
+- The library also stays in the browser, so Modexo works offline. Every change is saved to the folder as you make it, and changes from other computers are picked up when you open the app, return to the tab and once a minute.
+- Newer edits win, the same as sync. Each component and project is its own file, so two computers saving at once never write the same file.
+- If the folder you pick already has other files in it, Modexo makes a `Modexo` folder inside it.
+- After a browser restart, Chrome may ask again for access. The sidebar shows **Allow access to keep saving**; one click carries on.
+- **Stop using this folder** leaves both the folder and the library in the browser as they are.
+- The folder and the passcode sync can both be on. Changes from one are passed to the other.
+- Because each component folder has a README, its screenshot and its code, AI coding tools can read the library straight from disk.
+
 ## Sync
+
+The advanced option, for phones: a private Vercel Blob store behind a passcode.
+
 
 Setup on Vercel, once:
 
@@ -74,7 +102,7 @@ Locally, `npm run dev` runs the same API against files in `.modexo-dev/` (passco
 
 Menu, then Export library. You get one `.modexo` file holding every entry, image, clip and project. Import library merges a file back in. Useful as a backup or for a device that is not signed in to sync.
 
-The library lives in browser storage, which a browser can clear when space runs low (and Safari can clear after weeks without a visit). Modexo asks the browser to keep it on the first save, and Settings shows how much space it takes and when you last backed up. Once a library passes 25 entries without sync or a backup from the last month, a banner suggests one, then at most once a month while that stays true. Only a whole-library export counts as a backup, not a project export.
+The library lives in browser storage, which a browser can clear when space runs low (and Safari can clear after weeks without a visit). Modexo asks the browser to keep it on the first save, and Settings shows how much space it takes and when you last backed up. Once a library passes 25 entries without a library folder, sync or a backup from the last month, a banner suggests one (a library folder first, where the browser can use one), then at most once a month while that stays true. Only a whole-library export counts as a backup, not a project export.
 
 Closing the add, edit or project form with unsaved changes asks before discarding them.
 
@@ -121,6 +149,8 @@ Version 2 adds projects and the multi-file entry fields. Version 1 files still i
 | `src/archive.ts` | `.modexo` export, import and merge |
 | `src/media.ts` | Thumbnails, clip length check, URL helpers |
 | `src/sync.ts` | Sync engine: compares local and remote, uploads, downloads |
+| `src/folder.ts` | Library folder: picks the folder, writes and reads each component and project, remembers access |
+| `src/components/FolderSheet.tsx` | Choosing, checking and letting go of the library folder |
 | `api/` | Vercel functions: passcode session, library index and writes, upload tokens, media fallback |
 | `dev/devApi.ts` | Local stand-in for `api/` used by `npm run dev` |
 | `src/styles.css` | Tokens for light and dark, all styling |

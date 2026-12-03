@@ -9,9 +9,10 @@ import {
   type RefObject,
 } from 'react'
 import type { SyncStatus } from '../sync'
+import { folderOn, type FolderStatus } from '../folder'
 import type { Project } from '../types'
 import { filterCount, type Facet, type FilterGroup, type Filters } from './FilterGroups'
-import { relativeTime } from './SyncButton'
+import { describeFolder, relativeTime } from './SyncButton'
 import {
   CheckIcon,
   ChevronIcon,
@@ -52,6 +53,8 @@ interface Props {
   searchRef: RefObject<HTMLInputElement | null>
   sync: SyncStatus
   onSync: () => void
+  folder: FolderStatus
+  onFolder: () => void
   /** The settings menu, rendered as a sidebar row. */
   settings: ReactNode
 }
@@ -318,9 +321,14 @@ export function Sidebar(props: Props) {
   const group = GROUPS.find((g) => g.id === shown)!
   const groupFacets = facets[shown]
   const syncOn = ['synced', 'syncing', 'offline', 'error'].includes(props.sync.state)
-  const syncClickable = !['checking', 'unavailable'].includes(props.sync.state)
-  const syncNote =
-    props.sync.state === 'synced'
+  // The library folder, when there is one, is what the footer shows: it is where the library lives.
+  const inFolder = folderOn(props.folder)
+  const idTitle = inFolder ? props.folder.name : syncOn ? 'Synced library' : 'This device'
+  const idState = inFolder ? props.folder.state : props.sync.state
+  const syncClickable = inFolder || !['checking', 'unavailable'].includes(props.sync.state)
+  const syncNote = inFolder
+    ? describeFolder(props.folder)
+    : props.sync.state === 'synced'
       ? `Synced ${relativeTime(props.sync.lastSync)}`
       : (SYNC_NOTE[props.sync.state] ?? 'Stored on this device')
 
@@ -562,18 +570,18 @@ export function Sidebar(props: Props) {
         <button
           type="button"
           className="side-id"
-          onClick={props.onSync}
+          onClick={inFolder ? props.onFolder : props.onSync}
           disabled={!syncClickable}
-          data-tip={syncOn ? 'Synced library' : 'This device'}
+          data-tip={idTitle}
           data-count=""
           title={syncNote}
         >
           <span className="side-avatar" aria-hidden="true">
-            <CloudIcon />
-            <i className={`side-presence is-${props.sync.state}`} />
+            {inFolder ? <FolderIcon /> : <CloudIcon />}
+            <i className={`side-presence is-${idState}`} />
           </span>
           <span className="side-id-text" data-lab>
-            <b>{syncOn ? 'Synced library' : 'This device'}</b>
+            <b>{idTitle}</b>
             <small>{syncNote}</small>
           </span>
         </button>
