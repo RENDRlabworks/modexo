@@ -1,6 +1,8 @@
 # Modexo
 
-A personal library for UI components found online. Each entry keeps a screenshot, the source link, its code and the prompts that recreate it.
+A personal library for UI components found online. Each entry keeps a screenshot, the source link, its code files, dependencies and the prompts that recreate it. Projects group the components used in a particular piece of work.
+
+The product plan and the decisions behind it are in [docs/product-plan.md](docs/product-plan.md).
 
 Each device keeps a full copy of the library in IndexedDB, so it is fast and works offline. When deployed on Vercel, the library also syncs across every device you sign in on, through a private Vercel Blob store guarded by a single passcode.
 
@@ -15,10 +17,11 @@ npm run build          # static site in dist/, host it anywhere
 
 ## Using it
 
-- **Add**: tap Add, pick a screenshot, paste the source link, save. Name, tags, code, prompts and a clip are optional and can be added later from Edit.
+- **Add**: tap Add, pick a screenshot, paste the source link, save. Everything else is optional and can be added later from Edit: name, tags, type, tech, license, code files, dependencies, install command, prompts, a clip, and reference HTML and CSS from a live site.
+- **Projects**: create one with New project, then add components from their detail view. A component can be in several projects and gets a note in each ("used on the pricing page"). Adding a component while a project is open puts it in that project. Deleting a project never deletes its components. A project's Export button saves just that project and its components as a `.modexo` file.
 - **Laptop shortcuts**: paste or drop a screenshot anywhere to start an entry, paste a link to start one with the link filled in, press `/` to search, and Cmd/Ctrl+Enter to save a form.
 - **Clips** must be 20 seconds or shorter. Longer files are rejected with a message; there is no trimming.
-- **Find**: tag chips filter the grid (several chips narrow it further). Search matches name, tags and source domain.
+- **Find**: tag chips filter the grid (several chips narrow it further). Search matches name, tags, source domain, type, tech and dependencies.
 - **Detail**: tap a card. Code has a copy button, and so does every prompt. Tap a tag in the detail view to filter by it.
 
 ## Sync
@@ -33,7 +36,7 @@ On each device, tap the cloud button in the header and enter the passcode. Anyth
 How it behaves:
 
 - Saving, editing or deleting pushes the change right away. Opening the app, returning to the tab, coming back online and a one minute timer pull changes from other devices.
-- When the same entry changed in two places, the newer edit wins. Deletes sync too.
+- When the same entry or project changed in two places, the newer edit wins. Deletes sync too.
 - Screenshots and clips upload straight from the browser to Blob and download through short-lived signed links. Nothing is publicly reachable.
 - Media that an entry stops using (a replaced screenshot, a deleted entry) is removed from the store.
 - Changing `MODEXO_PASSCODE` signs every device out.
@@ -42,13 +45,15 @@ Locally, `npm run dev` runs the same API against files in `.modexo-dev/` (passco
 
 ## Backup files
 
-Menu, then Export library. You get one `.modexo` file holding every entry, image and clip. Import library merges a file back in. Useful as a backup or for a device that is not signed in to sync.
+Menu, then Export library. You get one `.modexo` file holding every entry, image, clip and project. Import library merges a file back in. Useful as a backup or for a device that is not signed in to sync.
 
-Import merges by entry: new entries are added, an entry edited more recently replaces the older copy, and nothing is ever deleted. Deletions do not travel, so delete on both devices if needed. On phones that support it, Export opens the share sheet so the file can go straight to AirDrop, Files or similar.
+Import merges by entry and by project: new ones are added, one edited more recently replaces the older copy, and nothing is ever deleted. Deletions do not travel, so delete on both devices if needed. On phones that support it, Export opens the share sheet so the file can go straight to AirDrop, Files or similar.
 
 ### File format
 
-`MODEXO` + `0x00` + version byte, a little endian uint32 header length, a UTF-8 JSON header describing entries, then the raw image and clip bytes. The header stores byte offsets so export and import never hold the whole library in memory.
+`MODEXO` + `0x00` + version byte, a little endian uint32 header length, a UTF-8 JSON header describing entries and projects, then the raw image and clip bytes. The header stores byte offsets so export and import never hold the whole library in memory.
+
+Version 2 adds projects and the multi-file entry fields. Version 1 files still import: their single code snippet becomes the entry's first file. Entries stored on a device or in sync in the old shape are upgraded the same way when read, without counting as an edit.
 
 ## Code map
 
@@ -57,7 +62,12 @@ Import merges by entry: new entries are added, an entry edited more recently rep
 | `src/App.tsx` | State, filtering, paste and drop, export and import |
 | `src/components/Detail.tsx` | Detail view and the card expand animation |
 | `src/components/EntryForm.tsx` | Add and edit sheet |
-| `src/db.ts` | IndexedDB wrapper |
+| `src/components/ProjectBar.tsx` | Project chips and the open project's header |
+| `src/components/ProjectForm.tsx` | New and edit project sheet |
+| `src/types.ts` | Entry, project and tombstone shapes |
+| `src/taxonomy.ts` | Component types, licenses and tech suggestions |
+| `src/model.ts` | Upgrades older entries and checks projects read from storage, sync and files |
+| `src/db.ts` | IndexedDB wrapper (entries, projects, tombstones) |
 | `src/archive.ts` | `.modexo` export, import and merge |
 | `src/media.ts` | Thumbnails, clip length check, URL helpers |
 | `src/sync.ts` | Sync engine: compares local and remote, uploads, downloads |

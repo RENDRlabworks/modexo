@@ -1,5 +1,6 @@
-import type { Entry, Tombstone } from './types'
+import type { Entry, Project, Tombstone } from './types'
 import * as db from './db'
+import { normalizeEntryMeta, normalizeProject } from './model'
 
 export type SyncState =
   | 'checking'
@@ -25,7 +26,10 @@ interface IndexItem {
   deleted: boolean
 }
 
-type RemoteEntry = Omit<Entry, 'image' | 'thumb' | 'clip' | 'syncedAt' | 'imagePath' | 'thumbPath' | 'clipPath'> & {
+/** Entry metadata as the server returns it. May be in the version 1 shape. */
+type RemoteEntry = Record<string, unknown> & {
+  id: string
+  updatedAt: number
   imagePath: string
   thumbPath: string
   clipPath: string
@@ -39,7 +43,12 @@ interface Options {
   getEntries: () => Entry[]
   /** Writes to IndexedDB and app state. */
   apply: (upserts: Entry[], removedIds: string[]) => Promise<void>
+  getProjects: () => Project[]
+  /** Writes to IndexedDB and app state. */
+  applyProjects: (upserts: Project[], removedIds: string[]) => Promise<void>
 }
+
+const isProjectTomb = (t: Tombstone) => t.kind === 'project'
 
 class HttpError extends Error {
   constructor(
@@ -125,8 +134,13 @@ function toRemote(e: Entry) {
     name: e.name,
     sourceUrl: e.sourceUrl,
     tags: e.tags,
-    code: e.code,
-    codeLang: e.codeLang,
+    files: e.files,
+    dependencies: e.dependencies,
+    installCommand: e.installCommand,
+    license: e.license,
+    type: e.type,
+    tech: e.tech,
+    reference: e.reference,
     prompts: e.prompts,
     imageW: e.imageW,
     imageH: e.imageH,
@@ -142,7 +156,12 @@ function toRemote(e: Entry) {
   }
 }
 
-export function createSync({ getEntries, apply }: Options) {
+function toRemoteProject(p: Project) {
+  const { syncedAt: _s, ...rest } = p
+  return rest
+}
+
+export function createSync({ getEntries, apply, getProjects, applyProjects }: Options) {
   let lastSync = 0
   try {
     lastSync = Number(localStorage.getItem(LAST_SYNC_KEY)) || 0
@@ -214,8 +233,16 @@ export function createSync({ getEntries, apply }: Options) {
           download(r.imagePath, r.urls[r.imagePath], r.imageType),
           r.clipPath ? download(r.clipPath, r.urls[r.clipPath], r.clipType) : Promise.resolve(null),
         ])
-        const { urls: _u, imageType: _a, thumbType: _b, clipType: _c, ...meta } = r
-        const entry: Entry = { ...meta, image, thumb, clip, syncedAt: r.updatedAt }
+        const entry: Entry = {
+          ...normalizeEntryMeta(r),
+          image,
+          thumb,
+          clip,
+          imagePath: r.imagePath,
+          thumbPath: r.thumbPath,
+          clipPath: r.clipPath,
+          syncedAt: r.updatedAt,
+        }
         if (tombIds.has(r.id)) await db.removeTombstones([r.id])
         await apply([entry], [])
         set({ done: status.done + 1 })
@@ -223,13 +250,83 @@ export function createSync({ getEntries, apply }: Options) {
     }
   }
 
+  /** Projects carry no media, so they sync in one small pass after entries. */
+  async function runProjects(index: IndexItem[], tombs: Tombstone[]) {
+    const remote = new Map(index.map((r) => [r.id, r]))
+    const local = getProjects()
+    const localIds = new Set(local.map((p) => p.id))
+    const tombIds = new Set(tombs.map((t) => t.id))
+    const pulls: string[] = []
+    const pushes: Project[] = []
+    const removeLocal: string[] = []
+    const markSynced: Project[] = []
+    for (const p of local) {
+      const r = remote.get(p.id)
+      if (!r) pushes.push(p)
+      else if (r.deleted && r.updatedAt >= p.updatedAt) removeLocal.push(p.id)
+      else if (r.deleted || r.updatedAt < p.updatedAt) pushes.push(p)
+      else if (r.updatedAt > p.updatedAt) pulls.push(p.id)
+      else if (p.syncedAt !== p.updatedAt) markSynced.push({ ...p, syncedAt: p.updatedAt })
+    }
+    for (const t of tombs) {
+      const r = remote.get(t.id)
+      if (r && !r.deleted && r.updatedAt > t.updatedAt) pulls.push(t.id)
+      else if (t.synced) continue
+      else if (r && r.deleted) await db.putTombstones([{ ...t, synced: true }])
+      else {
+        try {
+          await api('POST', '/api/library', { op: 'delete-project', id: t.id, updatedAt: t.updatedAt })
+          await db.putTombstones([{ ...t, synced: true }])
+        } catch (err) {
+          if (!(err instanceof HttpError && err.status === 409)) throw err
+          pulls.push(t.id)
+        }
+      }
+    }
+    for (const r of index) if (!r.deleted && !localIds.has(r.id) && !tombIds.has(r.id)) pulls.push(r.id)
+
+    if (removeLocal.length) {
+      await applyProjects([], removeLocal)
+      await db.putTombstones(
+        removeLocal.map((id) => ({ id, updatedAt: remote.get(id)!.updatedAt, synced: true, kind: 'project' as const })),
+      )
+    }
+    if (markSynced.length) await applyProjects(markSynced, [])
+
+    for (const p of pushes) {
+      try {
+        await api('POST', '/api/library', { op: 'put-project', project: toRemoteProject(p) })
+        const cur = getProjects().find((x) => x.id === p.id)
+        if (cur && cur.updatedAt === p.updatedAt) await applyProjects([{ ...cur, syncedAt: p.updatedAt }], [])
+      } catch (err) {
+        if (!(err instanceof HttpError && err.status === 409)) throw err
+        pulls.push(p.id)
+      }
+    }
+    const toPull = Array.from(new Set(pulls))
+    for (let i = 0; i < toPull.length; i += 100) {
+      const { projects } = await api<{ projects: Record<string, unknown>[] }>('POST', '/api/library', {
+        op: 'read-projects',
+        ids: toPull.slice(i, i + 100),
+      })
+      const got = projects.map((raw) => ({ ...normalizeProject(raw), syncedAt: Number(raw.updatedAt) }))
+      const settled = got.filter((p) => tombIds.has(p.id)).map((p) => p.id)
+      if (settled.length) await db.removeTombstones(settled)
+      if (got.length) await applyProjects(got, [])
+    }
+  }
+
   async function run() {
     set({ state: 'syncing', message: '', done: 0, total: 0 })
-    const { entries: index } = await api<{ entries: IndexItem[] }>('GET', '/api/library')
+    const { entries: index, projects: projectIndex = [] } = await api<{
+      entries: IndexItem[]
+      projects?: IndexItem[]
+    }>('GET', '/api/library')
     const remote = new Map(index.map((r) => [r.id, r]))
     const local = getEntries()
     const localIds = new Set(local.map((e) => e.id))
-    const tombs = await db.getTombstones()
+    const allTombs = await db.getTombstones()
+    const tombs = allTombs.filter((t) => !isProjectTomb(t))
     const tombIds = new Set(tombs.map((t) => t.id))
 
     const pulls: string[] = []
@@ -285,6 +382,8 @@ export function createSync({ getEntries, apply }: Options) {
       set({ total: Math.max(status.total, status.done + toPull.length) })
       await pull(toPull, tombIds)
     }
+
+    await runProjects(projectIndex, allTombs.filter(isProjectTomb))
 
     lastSync = Date.now()
     try {

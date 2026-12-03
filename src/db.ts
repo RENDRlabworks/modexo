@@ -1,21 +1,35 @@
-import type { Entry, Tombstone } from './types'
+import type { Entry, Project, Tombstone } from './types'
+import { normalizeEntry, normalizeProject } from './model'
 
 const DB_NAME = 'modexo'
 const STORE = 'entries'
 const TOMBS = 'tombstones'
+const PROJECTS = 'projects'
 
 let dbPromise: Promise<IDBDatabase> | null = null
 
 function open(): Promise<IDBDatabase> {
   if (!dbPromise) {
     dbPromise = new Promise((resolve, reject) => {
-      const req = indexedDB.open(DB_NAME, 2)
+      // Version 3 adds projects. Entries in the old shape are upgraded as they are read.
+      const req = indexedDB.open(DB_NAME, 3)
       req.onupgradeneeded = () => {
         const db = req.result
         if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'id' })
         if (!db.objectStoreNames.contains(TOMBS)) db.createObjectStore(TOMBS, { keyPath: 'id' })
+        if (!db.objectStoreNames.contains(PROJECTS)) db.createObjectStore(PROJECTS, { keyPath: 'id' })
       }
-      req.onsuccess = () => resolve(req.result)
+      // Another tab still on an older version would block the upgrade forever; let it go.
+      req.onblocked = () => console.warn('Modexo storage upgrade is waiting for other tabs to close.')
+      req.onsuccess = () => {
+        const db = req.result
+        // Let a newer version in another tab upgrade; this tab reopens on its next call.
+        db.onversionchange = () => {
+          db.close()
+          dbPromise = null
+        }
+        resolve(db)
+      }
       req.onerror = () => reject(req.error)
     })
   }
@@ -40,8 +54,8 @@ function tx<T>(
 }
 
 export async function getAll(): Promise<Entry[]> {
-  const all = await tx<Entry[]>('readonly', (s) => s.getAll())
-  return all.sort((a, b) => b.createdAt - a.createdAt)
+  const all = await tx<Record<string, unknown>[]>('readonly', (s) => s.getAll())
+  return all.map(normalizeEntry).sort((a, b) => b.createdAt - a.createdAt)
 }
 
 export function put(entry: Entry): Promise<void> {
@@ -60,6 +74,31 @@ export function removeMany(ids: string[]): Promise<void> {
   return tx('readwrite', (s) => {
     for (const id of ids) s.delete(id)
   })
+}
+
+export async function getProjects(): Promise<Project[]> {
+  const all = await tx<Record<string, unknown>[]>('readonly', (s) => s.getAll(), PROJECTS)
+  return all.map(normalizeProject)
+}
+
+export function putProjects(items: Project[]): Promise<void> {
+  return tx(
+    'readwrite',
+    (s) => {
+      for (const p of items) s.put(p)
+    },
+    PROJECTS,
+  )
+}
+
+export function removeProjects(ids: string[]): Promise<void> {
+  return tx(
+    'readwrite',
+    (s) => {
+      for (const id of ids) s.delete(id)
+    },
+    PROJECTS,
+  )
 }
 
 export function getTombstones(): Promise<Tombstone[]> {

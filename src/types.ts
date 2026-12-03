@@ -1,3 +1,19 @@
+import type { ComponentType, License } from './taxonomy'
+
+export interface CodeFile {
+  /** File name shown on the tab, like "button.tsx". May be empty for a single unnamed snippet. */
+  name: string
+  /** highlight.js language id, or '' to auto detect */
+  lang: string
+  content: string
+}
+
+/** HTML and computed CSS saved from a live site, kept as a reference rather than as source. */
+export interface Reference {
+  html: string
+  css: string
+}
+
 export interface Entry {
   id: string
   createdAt: number
@@ -5,9 +21,14 @@ export interface Entry {
   name: string
   sourceUrl: string
   tags: string[]
-  code: string
-  /** highlight.js language id, or '' to auto detect */
-  codeLang: string
+  files: CodeFile[]
+  /** npm package names, like "motion" or "clsx" */
+  dependencies: string[]
+  installCommand: string
+  license: License
+  type: ComponentType | ''
+  tech: string[]
+  reference: Reference | null
   prompts: string[]
   image: Blob
   imageW: number
@@ -26,9 +47,30 @@ export interface Entry {
   syncedAt?: number
 }
 
+/** An entry's place in a project, with an optional note about how it is used there. */
+export interface ProjectItem {
+  entryId: string
+  note: string
+  addedAt: number
+}
+
+export interface Project {
+  id: string
+  createdAt: number
+  updatedAt: number
+  name: string
+  link: string
+  notes: string
+  items: ProjectItem[]
+  /** The updatedAt value last confirmed by the sync server. */
+  syncedAt?: number
+}
+
 /** Remembers a local delete until the sync server has it. */
 export interface Tombstone {
   id: string
   updatedAt: number
   synced: boolean
+  /** Missing on tombstones written before projects existed, which were all entries. */
+  kind?: 'entry' | 'project'
 }

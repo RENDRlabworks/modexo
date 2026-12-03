@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from 'react'
-import type { Entry } from '../types'
+import type { CodeFile, Entry } from '../types'
 import { newId } from '../db'
-import { LANGUAGES } from '../highlight'
+import { LANGUAGES, langForFile, languageLabel } from '../highlight'
+import { COMPONENT_TYPES, LICENSES, TECH_SUGGESTIONS, type ComponentType, type License } from '../taxonomy'
 import {
   MAX_CLIP_SECONDS,
   blobUrl,
@@ -22,11 +23,79 @@ interface Props {
   initialImage?: Blob
   initialUrl?: string
   allTags: string[]
+  allTech: string[]
   onSave: (entry: Entry) => Promise<void>
   onClose: () => void
 }
 
-export function EntryForm({ entry, initialImage, initialUrl, allTags, onSave, onClose }: Props) {
+const blankFile = (): CodeFile => ({ name: '', lang: '', content: '' })
+
+function FilesEditor({ files, onChange }: { files: CodeFile[]; onChange: (f: CodeFile[]) => void }) {
+  const update = (i: number, patch: Partial<CodeFile>) => onChange(files.map((f, j) => (j === i ? { ...f, ...patch } : f)))
+  return (
+    <div className="field">
+      <span className="label">
+        Code {files.length > 1 && <span className="hint">{files.length} files</span>}
+      </span>
+      <div className="file-list">
+        {files.map((f, i) => (
+          <div key={i} className="file-edit">
+            <div className="file-edit-head">
+              <input
+                className="input input-sm mono"
+                aria-label={`File ${i + 1} name`}
+                placeholder={i === 0 ? 'component.tsx' : 'utils.ts'}
+                value={f.name}
+                onChange={(e) => update(i, { name: e.target.value })}
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+              />
+              <select
+                className="select select-sm"
+                aria-label={`File ${i + 1} language`}
+                value={f.lang}
+                onChange={(e) => update(i, { lang: e.target.value })}
+              >
+                {LANGUAGES.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.id === '' && langForFile(f) ? `Auto (${languageLabel(langForFile(f))})` : l.label}
+                  </option>
+                ))}
+              </select>
+              {(files.length > 1 || f.content || f.name) && (
+                <button
+                  type="button"
+                  className="btn btn-icon btn-invisible"
+                  aria-label={`Remove file ${i + 1}`}
+                  onClick={() => onChange(files.length > 1 ? files.filter((_, j) => j !== i) : [blankFile()])}
+                >
+                  <XIcon />
+                </button>
+              )}
+            </div>
+            <textarea
+              className="input textarea mono"
+              rows={6}
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+              aria-label={`File ${i + 1} code`}
+              placeholder="Paste the code"
+              value={f.content}
+              onChange={(e) => update(i, { content: e.target.value })}
+            />
+          </div>
+        ))}
+      </div>
+      <button type="button" className="btn btn-sm btn-invisible add-prompt" onClick={() => onChange([...files, blankFile()])}>
+        <PlusIcon /> Add file
+      </button>
+    </div>
+  )
+}
+
+export function EntryForm({ entry, initialImage, initialUrl, allTags, allTech, onSave, onClose }: Props) {
   const editing = !!entry
   const [image, setImage] = useState<ImageInfo | null>(
     entry ? { image: entry.image, imageW: entry.imageW, imageH: entry.imageH, thumb: entry.thumb } : null,
@@ -37,8 +106,15 @@ export function EntryForm({ entry, initialImage, initialUrl, allTags, onSave, on
   const [urlTouched, setUrlTouched] = useState(false)
   const [name, setName] = useState(entry?.name ?? '')
   const [tags, setTags] = useState<string[]>(entry?.tags ?? [])
-  const [code, setCode] = useState(entry?.code ?? '')
-  const [codeLang, setCodeLang] = useState(entry?.codeLang ?? '')
+  const [files, setFiles] = useState<CodeFile[]>(entry?.files.length ? entry.files : [blankFile()])
+  const [type, setType] = useState<ComponentType | ''>(entry?.type ?? '')
+  const [tech, setTech] = useState<string[]>(entry?.tech ?? [])
+  const [license, setLicense] = useState<License>(entry?.license ?? 'unknown')
+  const [dependencies, setDependencies] = useState<string[]>(entry?.dependencies ?? [])
+  const [installCommand, setInstallCommand] = useState(entry?.installCommand ?? '')
+  const [refHtml, setRefHtml] = useState(entry?.reference?.html ?? '')
+  const [refCss, setRefCss] = useState(entry?.reference?.css ?? '')
+  const techSuggestions = useMemo(() => Array.from(new Set([...allTech, ...TECH_SUGGESTIONS])), [allTech])
   const [prompts, setPrompts] = useState<string[]>(entry?.prompts.length ? entry.prompts : [''])
   const [clip, setClip] = useState<ClipInfo | null>(
     entry?.clip
@@ -125,8 +201,15 @@ export function EntryForm({ entry, initialImage, initialUrl, allTags, onSave, on
       name: name.trim(),
       sourceUrl: normalized,
       tags,
-      code: code.replace(/\s+$/, ''),
-      codeLang,
+      files: files
+        .map((f) => ({ name: f.name.trim(), lang: f.lang, content: f.content.replace(/\s+$/, '') }))
+        .filter((f) => f.content),
+      dependencies,
+      installCommand: installCommand.trim(),
+      license,
+      type,
+      tech,
+      reference: refHtml.trim() || refCss.trim() ? { html: refHtml.replace(/\s+$/, ''), css: refCss.replace(/\s+$/, '') } : null,
       prompts: prompts.map((p) => p.trim()).filter(Boolean),
       ...image,
       clip: clip?.clip ?? null,
@@ -269,40 +352,92 @@ export function EntryForm({ entry, initialImage, initialUrl, allTags, onSave, on
           <TagInput id="f-tags" value={tags} onChange={setTags} suggestions={allTags} />
         </div>
 
+        <div className="field-row">
+          <div className="field">
+            <label className="label" htmlFor="f-type">
+              Type
+            </label>
+            <select
+              id="f-type"
+              className="select"
+              value={type}
+              onChange={(e) => setType(e.target.value as ComponentType | '')}
+            >
+              <option value="">Not set</option>
+              {COMPONENT_TYPES.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label className="label" htmlFor="f-license">
+              License
+            </label>
+            <select
+              id="f-license"
+              className="select"
+              value={license}
+              onChange={(e) => setLicense(e.target.value as License)}
+            >
+              {LICENSES.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="field">
+          <label className="label" htmlFor="f-tech">
+            Tech
+          </label>
+          <TagInput
+            id="f-tech"
+            value={tech}
+            onChange={setTech}
+            suggestions={techSuggestions}
+            placeholder="tailwind, motion, gsap"
+            showAllWhenEmpty
+          />
+        </div>
+
         {!more ? (
           <button type="button" className="btn btn-block btn-dashed" onClick={() => setMore(true)}>
-            <PlusIcon /> Code, prompts or clip
+            <PlusIcon /> Code, prompts, clip or reference
           </button>
         ) : (
           <>
+            <FilesEditor files={files} onChange={setFiles} />
+
             <div className="field">
-              <div className="label-row">
-                <label className="label" htmlFor="f-code">
-                  Code
-                </label>
-                <select
-                  className="select select-sm"
-                  aria-label="Code language"
-                  value={codeLang}
-                  onChange={(e) => setCodeLang(e.target.value)}
-                >
-                  {LANGUAGES.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <textarea
-                id="f-code"
-                className="input textarea mono"
-                rows={6}
-                spellCheck={false}
+              <label className="label" htmlFor="f-deps">
+                Dependencies
+              </label>
+              <TagInput
+                id="f-deps"
+                value={dependencies}
+                onChange={setDependencies}
+                suggestions={[]}
+                placeholder="motion, clsx, tailwind-merge"
+              />
+            </div>
+
+            <div className="field">
+              <label className="label" htmlFor="f-install">
+                Install command
+              </label>
+              <input
+                id="f-install"
+                className="input mono"
+                placeholder={dependencies.length ? `npm i ${dependencies.join(' ')}` : 'npx shadcn@latest add ...'}
+                value={installCommand}
+                onChange={(e) => setInstallCommand(e.target.value)}
                 autoCapitalize="off"
                 autoCorrect="off"
-                placeholder="Paste the snippet"
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
+                spellCheck={false}
               />
             </div>
 
@@ -382,6 +517,30 @@ export function EntryForm({ entry, initialImage, initialUrl, allTags, onSave, on
                 </p>
               )}
             </div>
+
+            <details className="field ref-fields" open={!!(refHtml || refCss)}>
+              <summary className="label">
+                Reference <span className="hint">HTML and CSS copied from a live site</span>
+              </summary>
+              <textarea
+                className="input textarea mono"
+                rows={4}
+                spellCheck={false}
+                aria-label="Reference HTML"
+                placeholder="HTML"
+                value={refHtml}
+                onChange={(e) => setRefHtml(e.target.value)}
+              />
+              <textarea
+                className="input textarea mono"
+                rows={4}
+                spellCheck={false}
+                aria-label="Reference CSS"
+                placeholder="CSS"
+                value={refCss}
+                onChange={(e) => setRefCss(e.target.value)}
+              />
+            </details>
           </>
         )}
         <button type="submit" hidden />

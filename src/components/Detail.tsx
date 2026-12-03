@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { Entry } from '../types'
+import type { Entry, Project } from '../types'
 import { blobUrl, domainOf, formatSeconds, thumbPosition } from '../media'
+import { langForFile } from '../highlight'
+import { licenseLabel, typeLabel } from '../taxonomy'
 import { CodeBlock } from './CodeBlock'
 import { CopyButton } from './CopyButton'
-import { ExternalIcon, PencilIcon, TrashIcon, XIcon } from './Icons'
+import { ExternalIcon, PencilIcon, PlusIcon, TrashIcon, XIcon } from './Icons'
 
 const OPEN_MS = 480
 const CLOSE_MS = 360
@@ -17,6 +19,33 @@ interface Props {
   onEdit: () => void
   onTag: (tag: string) => void
   onCopyError: () => void
+  projects: Project[]
+  onAddToProject: (projectId: string) => void
+  onRemoveFromProject: (projectId: string) => void
+  onProjectNote: (projectId: string, note: string) => void
+  onNewProject: () => void
+  onOpenProject: (projectId: string) => void
+}
+
+/** Shell command for the entry's dependencies: the saved one, or npm i with the package list. */
+export function installCommandFor(e: Pick<Entry, 'installCommand' | 'dependencies'>) {
+  return e.installCommand || (e.dependencies.length ? `npm i ${e.dependencies.join(' ')}` : '')
+}
+
+function ProjectNote({ value, onSave }: { value: string; onSave: (v: string) => void }) {
+  const [text, setText] = useState(value)
+  useEffect(() => setText(value), [value])
+  return (
+    <textarea
+      className="input textarea project-note"
+      rows={1}
+      placeholder="How it is used in this project"
+      aria-label="Note for this project"
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => text.trim() !== value && onSave(text.trim())}
+    />
+  )
 }
 
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -55,7 +84,21 @@ function makeGhost(src: string, r: DOMRect, radius: string, position: string) {
 const CARD_THUMB_RADIUS = '5px 5px 0 0'
 const CARD_RADIUS = '6px'
 
-export function Detail({ entry, closeSignal, requestClose, onClosed, onEdit, onTag, onCopyError }: Props) {
+export function Detail({
+  entry,
+  closeSignal,
+  requestClose,
+  onClosed,
+  onEdit,
+  onTag,
+  onCopyError,
+  projects,
+  onAddToProject,
+  onRemoveFromProject,
+  onProjectNote,
+  onNewProject,
+  onOpenProject,
+}: Props) {
   const scrimRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const mediaRef = useRef<HTMLDivElement>(null)
@@ -67,6 +110,11 @@ export function Detail({ entry, closeSignal, requestClose, onClosed, onEdit, onT
   const closing = useRef(false)
   const [landed, setLanded] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [fileIndex, setFileIndex] = useState(0)
+  const file = entry.files[Math.min(fileIndex, entry.files.length - 1)]
+  const install = installCommandFor(entry)
+  const memberOf = projects.filter((p) => p.items.some((i) => i.entryId === entry.id))
+  const notMemberOf = projects.filter((p) => !p.items.some((i) => i.entryId === entry.id))
 
   const thumbUrl = blobUrl(entry.thumb)
   const thumbPos = thumbPosition(entry.imageW, entry.imageH)
@@ -295,16 +343,72 @@ export function Detail({ entry, closeSignal, requestClose, onClosed, onEdit, onT
               </div>
             )}
 
+            {(entry.type || entry.tech.length > 0 || entry.license !== 'unknown') && (
+              <dl className="detail-facts">
+                {entry.type && (
+                  <div>
+                    <dt>Type</dt>
+                    <dd>{typeLabel(entry.type)}</dd>
+                  </div>
+                )}
+                {entry.tech.length > 0 && (
+                  <div>
+                    <dt>Tech</dt>
+                    <dd>{entry.tech.join(', ')}</dd>
+                  </div>
+                )}
+                {entry.license !== 'unknown' && (
+                  <div>
+                    <dt>License</dt>
+                    <dd>{licenseLabel(entry.license)}</dd>
+                  </div>
+                )}
+              </dl>
+            )}
+
             <section className="detail-section">
-              <h3>Code</h3>
-              {entry.code ? (
-                <CodeBlock code={entry.code} lang={entry.codeLang} onCopyError={onCopyError} />
+              <h3>
+                Code {entry.files.length > 1 && <span className="count">{entry.files.length}</span>}
+              </h3>
+              {file ? (
+                <>
+                  {entry.files.length > 1 && (
+                    <div className="file-tabs" role="tablist" aria-label="Files">
+                      {entry.files.map((f, i) => (
+                        <button
+                          key={i}
+                          type="button"
+                          role="tab"
+                          aria-selected={f === file}
+                          className={`file-tab${f === file ? ' is-on' : ''}`}
+                          onClick={() => setFileIndex(i)}
+                        >
+                          {f.name || `File ${i + 1}`}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <CodeBlock
+                    key={fileIndex}
+                    code={file.content}
+                    lang={langForFile(file)}
+                    name={entry.files.length > 1 ? undefined : file.name}
+                    onCopyError={onCopyError}
+                  />
+                </>
               ) : (
                 <button type="button" className="empty-slot" onClick={onEdit}>
                   No code yet. Add a snippet
                 </button>
               )}
             </section>
+
+            {install && (
+              <section className="detail-section">
+                <h3>Install</h3>
+                <CodeBlock code={install} lang="bash" name="Terminal" copyLabel="Copy" onCopyError={onCopyError} />
+              </section>
+            )}
 
             <section className="detail-section">
               <h3>
@@ -324,6 +428,72 @@ export function Detail({ entry, closeSignal, requestClose, onClosed, onEdit, onT
                   No prompts yet. Add one
                 </button>
               )}
+            </section>
+
+            {entry.reference && (
+              <details className="detail-section detail-ref">
+                <summary>
+                  <h3>Reference</h3>
+                  <span className="hint">HTML and CSS copied from the live site</span>
+                </summary>
+                {entry.reference.html && (
+                  <CodeBlock code={entry.reference.html} lang="xml" name="HTML" onCopyError={onCopyError} />
+                )}
+                {entry.reference.css && (
+                  <CodeBlock code={entry.reference.css} lang="css" name="CSS" onCopyError={onCopyError} />
+                )}
+              </details>
+            )}
+
+            <section className="detail-section">
+              <h3>
+                Projects {memberOf.length > 0 && <span className="count">{memberOf.length}</span>}
+              </h3>
+              {memberOf.length > 0 && (
+                <ul className="project-links">
+                  {memberOf.map((p) => (
+                    <li key={p.id} className="project-link">
+                      <div className="project-link-head">
+                        <button type="button" className="project-link-name" onClick={() => onOpenProject(p.id)}>
+                          {p.name || 'Untitled project'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-icon btn-invisible btn-sm"
+                          aria-label={`Remove from ${p.name || 'project'}`}
+                          onClick={() => onRemoveFromProject(p.id)}
+                        >
+                          <XIcon />
+                        </button>
+                      </div>
+                      <ProjectNote
+                        value={p.items.find((i) => i.entryId === entry.id)?.note ?? ''}
+                        onSave={(note) => onProjectNote(p.id, note)}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="project-add">
+                {notMemberOf.length > 0 && (
+                  <select
+                    className="select select-sm"
+                    aria-label="Add to project"
+                    value=""
+                    onChange={(e) => e.target.value && onAddToProject(e.target.value)}
+                  >
+                    <option value="">Add to project</option>
+                    {notMemberOf.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name || 'Untitled project'}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button type="button" className="btn btn-sm" onClick={onNewProject}>
+                  <PlusIcon /> New project
+                </button>
+              </div>
             </section>
 
             <p className="detail-meta">

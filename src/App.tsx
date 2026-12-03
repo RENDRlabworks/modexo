@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Entry } from './types'
+import type { Entry, Project } from './types'
 import * as db from './db'
 import { downloadBlob, exportLibrary, merge, readLibrary } from './archive'
 import { domainOf, normalizeUrl } from './media'
@@ -7,6 +7,9 @@ import { Card } from './components/Card'
 import { Detail } from './components/Detail'
 import { EntryForm } from './components/EntryForm'
 import { FilterBar } from './components/FilterBar'
+import { ProjectBar } from './components/ProjectBar'
+import { ProjectForm } from './components/ProjectForm'
+import { typeLabel } from './taxonomy'
 import { Menu, type Theme } from './components/Menu'
 import { Toasts, type ToastMsg } from './components/Toast'
 import { SyncButton } from './components/SyncButton'
@@ -14,7 +17,13 @@ import { SignIn } from './components/SignIn'
 import { createSync, type SyncStatus } from './sync'
 import { ImageIcon, PlusIcon, SearchIcon, XIcon } from './components/Icons'
 
-type SheetState = { mode: 'add'; image?: Blob; url?: string } | { mode: 'edit'; id: string } | { mode: 'signin' } | null
+type SheetState =
+  | { mode: 'add'; image?: Blob; url?: string }
+  | { mode: 'edit'; id: string }
+  | { mode: 'signin' }
+  /** New project when id is missing. addEntryId puts that entry in the new project. */
+  | { mode: 'project'; id?: string; addEntryId?: string }
+  | null
 
 const THEME_KEY = 'modexo:theme'
 const THEME_COLORS = { light: '#ffffff', dark: '#0d1117' }
@@ -47,17 +56,29 @@ function applyTheme(t: Theme) {
 
 function matches(e: Entry, tokens: string[]) {
   if (!tokens.length) return true
-  const hay = `${e.name} ${e.tags.join(' ')} ${domainOf(e.sourceUrl)}`.toLowerCase()
+  const hay = [e.name, ...e.tags, domainOf(e.sourceUrl), typeLabel(e.type), ...e.tech, ...e.dependencies]
+    .join(' ')
+    .toLowerCase()
   return tokens.every((t) => hay.includes(t))
 }
 
 const byNewest = (a: Entry, b: Entry) => b.createdAt - a.createdAt
+const byName = (a: Project, b: Project) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+
+const slug = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 40) || 'project'
 
 const isTyping = (el: EventTarget | null) =>
   el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))
 
 export default function App() {
   const [entries, setEntries] = useState<Entry[] | null>(null)
+  const [projects, setProjects] = useState<Project[]>([])
+  const [activeProject, setActiveProject] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [activeTags, setActiveTags] = useState<string[]>([])
   const [sheet, setSheet] = useState<SheetState>(null)
@@ -69,8 +90,9 @@ export default function App() {
   const [dragging, setDragging] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
   const pendingTag = useRef<string | null>(null)
-  const state = useRef({ detailId, sheet, entries })
-  state.current = { detailId, sheet, entries }
+  const pendingProject = useRef<string | null>(null)
+  const state = useRef({ detailId, sheet, entries, projects })
+  state.current = { detailId, sheet, entries, projects }
 
   // Sync reads the live list and writes through apply, which keeps IndexedDB and state in step.
   const [sync] = useState(() =>
@@ -86,6 +108,17 @@ export default function App() {
         state.current.entries = next
         setEntries(next)
       },
+      getProjects: () => state.current.projects,
+      applyProjects: async (upserts, removed) => {
+        if (upserts.length) await db.putProjects(upserts)
+        if (removed.length) await db.removeProjects(removed)
+        const map = new Map(state.current.projects.map((p) => [p.id, p]))
+        for (const id of removed) map.delete(id)
+        for (const p of upserts) map.set(p.id, p)
+        const next = Array.from(map.values()).sort(byName)
+        state.current.projects = next
+        setProjects(next)
+      },
     }),
   )
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(sync.status)
@@ -98,8 +131,13 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    db.getAll()
-      .then(setEntries)
+    Promise.all([db.getAll(), db.getProjects()])
+      .then(([e, p]) => {
+        // Projects first, so sync never sees entries without their projects.
+        state.current.projects = p.sort(byName)
+        setProjects(state.current.projects)
+        setEntries(e)
+      })
       .catch(() => {
         setEntries([])
         toast('Storage is not available in this browser window, so entries will not be kept.', 'error')
@@ -139,6 +177,18 @@ export default function App() {
     )
   }, [entries])
   const allTags = useMemo(() => tagCounts.map((t) => t.tag), [tagCounts])
+  const allTech = useMemo(() => Array.from(new Set((entries ?? []).flatMap((e) => e.tech))).sort(), [entries])
+
+  const projectCounts = useMemo(() => {
+    const ids = new Set((entries ?? []).map((e) => e.id))
+    return new Map(projects.map((p) => [p.id, p.items.filter((i) => ids.has(i.entryId)).length]))
+  }, [entries, projects])
+  const project = activeProject ? projects.find((p) => p.id === activeProject) : undefined
+
+  useEffect(() => {
+    // Leave a project view whose project was deleted, here or on another device.
+    if (activeProject && !projects.some((p) => p.id === activeProject)) setActiveProject(null)
+  }, [activeProject, projects])
 
   useEffect(() => {
     // Drop filters for tags that no longer exist.
@@ -154,11 +204,50 @@ export default function App() {
         .filter(Boolean),
     [query],
   )
-  const visible = useMemo(
-    () => (entries ?? []).filter((e) => activeTags.every((t) => e.tags.includes(t)) && matches(e, tokens)),
-    [entries, activeTags, tokens],
-  )
+  const visible = useMemo(() => {
+    const list = (entries ?? []).filter((e) => activeTags.every((t) => e.tags.includes(t)) && matches(e, tokens))
+    if (!project) return list
+    // Inside a project, show its components, most recently added first.
+    const added = new Map(project.items.map((i) => [i.entryId, i.addedAt]))
+    return list.filter((e) => added.has(e.id)).sort((a, b) => added.get(b.id)! - added.get(a.id)!)
+  }, [entries, activeTags, tokens, project])
   const filtering = tokens.length > 0 || activeTags.length > 0
+  const scopeCount = project ? (projectCounts.get(project.id) ?? 0) : (entries?.length ?? 0)
+
+  /** Writes projects to IndexedDB and state, and asks sync to push them. */
+  const writeProjects = useCallback(
+    async (changed: Project[]) => {
+      if (!changed.length) return
+      await db.putProjects(changed)
+      const map = new Map(state.current.projects.map((p) => [p.id, p]))
+      for (const p of changed) map.set(p.id, p)
+      const next = Array.from(map.values()).sort(byName)
+      state.current.projects = next
+      setProjects(next)
+      sync.request()
+    },
+    [sync],
+  )
+
+  /** Applies an edit to one project and stamps it as changed now. */
+  const editProject = useCallback(
+    async (id: string, fn: (p: Project) => Project) => {
+      const cur = state.current.projects.find((p) => p.id === id)
+      if (!cur) return
+      await writeProjects([{ ...fn(cur), updatedAt: Date.now() }])
+    },
+    [writeProjects],
+  )
+
+  const addToProject = useCallback(
+    (projectId: string, entryId: string) =>
+      editProject(projectId, (p) =>
+        p.items.some((i) => i.entryId === entryId)
+          ? p
+          : { ...p, items: [...p.items, { entryId, note: '', addedAt: Date.now() }] },
+      ),
+    [editProject],
+  )
 
   const openAdd = useCallback((init?: { image?: Blob; url?: string }) => {
     if (state.current.sheet) return
@@ -195,18 +284,31 @@ export default function App() {
         pendingTag.current = null
         window.scrollTo({ top: 0 })
       }
+      if (pendingProject.current) {
+        setActiveProject(pendingProject.current)
+        setActiveTags([])
+        setQuery('')
+        pendingProject.current = null
+        window.scrollTo({ top: 0 })
+      }
       if (deleted && id) {
         db.removeMany([id])
           .then(() => db.putTombstones([{ id, updatedAt: Date.now(), synced: false }]))
-          .then(() => {
+          .then(async () => {
             setEntries((list) => (list ?? []).filter((e) => e.id !== id))
+            const now = Date.now()
+            await writeProjects(
+              state.current.projects
+                .filter((p) => p.items.some((i) => i.entryId === id))
+                .map((p) => ({ ...p, items: p.items.filter((i) => i.entryId !== id), updatedAt: now })),
+            )
             toast('Entry deleted')
             sync.request()
           })
           .catch(() => toast('Could not delete this entry.', 'error'))
       }
     },
-    [toast, sync],
+    [toast, sync, writeProjects],
   )
 
   const saveEntry = useCallback(
@@ -227,6 +329,9 @@ export default function App() {
         const cur = list ?? []
         return cur.some((e) => e.id === entry.id) ? cur.map((e) => (e.id === entry.id ? entry : e)) : [entry, ...cur]
       })
+      // Adding while looking at a project puts the new component in that project too.
+      const into = added && project ? project : undefined
+      if (into) await addToProject(into.id, entry.id)
       if (added) {
         const shown = activeTags.every((t) => entry.tags.includes(t)) && matches(entry, tokens)
         if (!shown) {
@@ -237,37 +342,90 @@ export default function App() {
         setTimeout(() => setFreshId((f) => (f === entry.id ? null : f)), 1400)
         window.scrollTo({ top: 0, behavior: 'smooth' })
       }
-      toast(added ? 'Added to library' : 'Changes saved')
+      toast(into ? `Added to library and ${into.name}` : added ? 'Added to library' : 'Changes saved')
       sync.request()
     },
-    [activeTags, tokens, toast, sync],
+    [activeTags, tokens, toast, sync, project, addToProject],
   )
 
-  const doExport = useCallback(async () => {
-    if (!entries?.length) return
-    const blob = exportLibrary(entries)
-    const date = new Date().toISOString().slice(0, 10)
-    const name = `modexo-${date}.modexo`
-    const file = new File([blob], name, { type: 'application/octet-stream' })
-    const coarse = matchMedia('(pointer: coarse)').matches
-    if (coarse && navigator.canShare?.({ files: [file] })) {
-      try {
-        await navigator.share({ files: [file], title: 'Modexo library' })
+  const saveProject = useCallback(
+    async (fields: Pick<Project, 'name' | 'link' | 'notes'>) => {
+      const s = state.current.sheet
+      if (s?.mode !== 'project') return
+      if (s.id) {
+        await editProject(s.id, (p) => ({ ...p, ...fields }))
+        toast('Project saved')
         return
-      } catch (err) {
-        if ((err as Error).name === 'AbortError') return
       }
-    }
-    downloadBlob(file, name)
-    toast(`Exported ${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}`)
-  }, [entries, toast])
+      const now = Date.now()
+      const created: Project = {
+        id: db.newId(),
+        createdAt: now,
+        updatedAt: now,
+        ...fields,
+        items: s.addEntryId ? [{ entryId: s.addEntryId, note: '', addedAt: now }] : [],
+      }
+      await writeProjects([created])
+      db.requestPersistence()
+      if (!s.addEntryId) {
+        setActiveProject(created.id)
+        setActiveTags([])
+        setQuery('')
+      }
+      toast(s.addEntryId ? `Added to ${created.name}` : 'Project created')
+    },
+    [editProject, writeProjects, toast],
+  )
+
+  const deleteProject = useCallback(
+    async (id: string) => {
+      const now = Date.now()
+      await db.removeProjects([id])
+      await db.putTombstones([{ id, updatedAt: now, synced: false, kind: 'project' }])
+      const next = state.current.projects.filter((p) => p.id !== id)
+      state.current.projects = next
+      setProjects(next)
+      if (activeProject === id) setActiveProject(null)
+      toast('Project deleted. Its components are still in your library.')
+      sync.request()
+    },
+    [activeProject, toast, sync],
+  )
+
+  /** Exports the whole library, or one project with only its components. */
+  const doExport = useCallback(
+    async (projectId?: string) => {
+      const only = projectId ? projects.find((p) => p.id === projectId) : undefined
+      const ids = only ? new Set(only.items.map((i) => i.entryId)) : null
+      const list = ids ? (entries ?? []).filter((e) => ids.has(e.id)) : (entries ?? [])
+      if (!list.length) return
+      const blob = exportLibrary(list, only ? [only] : projects)
+      const date = new Date().toISOString().slice(0, 10)
+      const name = only ? `modexo-${slug(only.name)}-${date}.modexo` : `modexo-${date}.modexo`
+      const file = new File([blob], name, { type: 'application/octet-stream' })
+      const coarse = matchMedia('(pointer: coarse)').matches
+      if (coarse && navigator.canShare?.({ files: [file] })) {
+        try {
+          await navigator.share({ files: [file], title: only ? `Modexo project: ${only.name}` : 'Modexo library' })
+          return
+        } catch (err) {
+          if ((err as Error).name === 'AbortError') return
+        }
+      }
+      downloadBlob(file, name)
+      toast(`Exported ${list.length} ${list.length === 1 ? 'entry' : 'entries'}`)
+    },
+    [entries, projects, toast],
+  )
 
   const doImport = useCallback(
     async (file: File) => {
       try {
         const incoming = await readLibrary(file)
-        const result = merge(entries ?? [], incoming)
+        const result = merge(entries ?? [], incoming.entries)
+        const projResult = merge(state.current.projects, incoming.projects)
         if (result.toWrite.length) await db.putMany(result.toWrite)
+        await writeProjects(projResult.toWrite)
         setEntries(await db.getAll())
         db.requestPersistence()
         if (result.toWrite.length) sync.request()
@@ -275,13 +433,14 @@ export default function App() {
           result.added && `${result.added} new`,
           result.updated && `${result.updated} updated`,
           result.skipped && `${result.skipped} already up to date`,
+          projResult.added && `${projResult.added} ${projResult.added === 1 ? 'project' : 'projects'}`,
         ].filter(Boolean)
         toast(parts.length ? `Imported: ${parts.join(', ')}` : 'That library file is empty.')
       } catch (err) {
         toast((err as Error).message || 'Import failed.', 'error')
       }
     },
-    [entries, toast, sync],
+    [entries, toast, sync, writeProjects],
   )
 
   const onSyncButton = useCallback(() => {
@@ -363,6 +522,7 @@ export default function App() {
 
   const detailEntry = detailId ? entries?.find((e) => e.id === detailId) : undefined
   const editEntry = sheet?.mode === 'edit' ? entries?.find((e) => e.id === sheet.id) : undefined
+  const editProjectTarget = sheet?.mode === 'project' && sheet.id ? projects.find((p) => p.id === sheet.id) : undefined
   const copyError = useCallback(() => toast('Copy failed. Select the text and copy it by hand.', 'error'), [toast])
 
   return (
@@ -373,6 +533,7 @@ export default function App() {
             e.preventDefault()
             setQuery('')
             setActiveTags([])
+            setActiveProject(null)
             window.scrollTo({ top: 0, behavior: 'smooth' })
           }}>
             <span className="brand-mark" aria-hidden="true">
@@ -421,7 +582,7 @@ export default function App() {
             count={entries?.length ?? 0}
             theme={theme}
             onTheme={setTheme}
-            onExport={doExport}
+            onExport={() => doExport()}
             onImport={doImport}
             sync={syncStatus}
             onSyncNow={() => sync.syncNow()}
@@ -439,6 +600,20 @@ export default function App() {
       </header>
 
       <main className="main">
+        {entries && entries.length > 0 && (
+          <ProjectBar
+            projects={projects}
+            counts={projectCounts}
+            active={activeProject}
+            onSelect={(id) => {
+              setActiveProject(id)
+              window.scrollTo({ top: 0 })
+            }}
+            onNew={() => setSheet({ mode: 'project' })}
+            onEdit={(id) => setSheet({ mode: 'project', id })}
+            onExport={(id) => doExport(id)}
+          />
+        )}
         <FilterBar
           tags={tagCounts}
           active={activeTags}
@@ -448,7 +623,7 @@ export default function App() {
 
         {entries && entries.length > 0 && filtering && (
           <p className="result-line">
-            {visible.length} of {entries.length}
+            {visible.length} of {scopeCount}
             {visible.length === 0 ? '' : ' shown'}
           </p>
         )}
@@ -467,6 +642,14 @@ export default function App() {
               <span className="hint-desktop">You can also paste or drop a screenshot anywhere on this page. </span>
               Moving from another device? Use Import in the menu.
             </p>
+          </div>
+        ) : project && scopeCount === 0 ? (
+          <div className="empty">
+            <h2>No components in this project yet</h2>
+            <p>Open any component and use Add to project, or add a new one while this project is open.</p>
+            <button type="button" className="btn btn-accent" onClick={() => openAdd()}>
+              <PlusIcon /> Add component
+            </button>
           </div>
         ) : visible.length === 0 ? (
           <div className="empty">
@@ -514,6 +697,25 @@ export default function App() {
             requestClose()
           }}
           onCopyError={copyError}
+          projects={projects}
+          onAddToProject={(pid) => {
+            const p = projects.find((x) => x.id === pid)
+            addToProject(pid, detailEntry.id).then(() => p && toast(`Added to ${p.name}`))
+          }}
+          onRemoveFromProject={(pid) =>
+            editProject(pid, (p) => ({ ...p, items: p.items.filter((i) => i.entryId !== detailEntry.id) }))
+          }
+          onProjectNote={(pid, note) =>
+            editProject(pid, (p) => ({
+              ...p,
+              items: p.items.map((i) => (i.entryId === detailEntry.id ? { ...i, note } : i)),
+            }))
+          }
+          onNewProject={() => setSheet({ mode: 'project', addEntryId: detailEntry.id })}
+          onOpenProject={(pid) => {
+            pendingProject.current = pid
+            requestClose()
+          }}
         />
       )}
 
@@ -534,7 +736,18 @@ export default function App() {
           initialImage={sheet.mode === 'add' ? sheet.image : undefined}
           initialUrl={sheet.mode === 'add' ? sheet.url : undefined}
           allTags={allTags}
+          allTech={allTech}
           onSave={saveEntry}
+          onClose={() => setSheet(null)}
+        />
+      )}
+
+      {sheet?.mode === 'project' && (!sheet.id || editProjectTarget) && (
+        <ProjectForm
+          key={sheet.id ?? 'new-project'}
+          project={editProjectTarget}
+          onSave={saveProject}
+          onDelete={editProjectTarget ? () => deleteProject(editProjectTarget.id) : undefined}
           onClose={() => setSheet(null)}
         />
       )}
