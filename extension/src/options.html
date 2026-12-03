@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Modexo settings</title>
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Modexo settings</h1>
+      <form id="form">
+        <label for="app">Modexo address</label>
+        <p class="hint">Where your Modexo app lives. Change it if you run your own copy.</p>
+        <div class="row">
+          <input id="app" type="url" required placeholder="https://modexo.dev" spellcheck="false" autocomplete="off" />
+          <button type="submit">Save</button>
+        </div>
+        <p id="status" role="status"></p>
+        <label class="check"><input id="review" type="checkbox" /> Open Modexo to review each capture right after saving it</label>
+      </form>
+      <section>
+        <h2>Keyboard shortcuts</h2>
+        <ul id="shortcuts"></ul>
+        <p class="hint">Change them at <code>chrome://extensions/shortcuts</code>.</p>
+      </section>
+      <section>
+        <h2>Privacy</h2>
+        <p class="hint">Captures stay in this browser until your Modexo app takes them. The extension sends nothing anywhere else, and only runs on a page when you start a capture there.</p>
+      </section>
+    </main>
+    <script src="options.js"></script>
+  </body>
+</html>

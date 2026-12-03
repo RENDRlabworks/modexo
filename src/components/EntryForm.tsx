@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from 'react'
 import type { CodeFile, Entry } from '../types'
 import { newId } from '../db'
+import { findDuplicate, mergeInto, pageKey, type Draft, type MergeParts } from '../draft'
 import { LANGUAGES, langForFile, languageLabel } from '../highlight'
 import { COMPONENT_TYPES, LICENSES, TECH_SUGGESTIONS, type ComponentType, type License } from '../taxonomy'
 import {
@@ -9,6 +10,7 @@ import {
   domainOf,
   formatSeconds,
   normalizeUrl,
+  posterFrom,
   readClip,
   readImage,
   type ClipInfo,
@@ -20,8 +22,14 @@ import { FilmIcon, ImageIcon, PlusIcon, XIcon } from './Icons'
 
 interface Props {
   entry?: Entry
-  initialImage?: Blob
-  initialUrl?: string
+  /** Starting values for a new entry: a pasted screenshot, a link, or a capture from the extension. */
+  draft?: Draft
+  /** Editing only: captured parts being added to this entry. */
+  merge?: MergeParts
+  /** The library, to warn before saving the same page or code twice. */
+  entries: Entry[]
+  /** Opens the existing entry with this form's code, clip and reference added to it. */
+  onAddToExisting?: (id: string, parts: MergeParts) => void
   allTags: string[]
   allTech: string[]
   onSave: (entry: Entry) => Promise<void>
@@ -29,6 +37,7 @@ interface Props {
 }
 
 const blankFile = (): CodeFile => ({ name: '', lang: '', content: '' })
+const pageKeyMatch = (a: string, b: string) => !!pageKey(a) && pageKey(a) === pageKey(b)
 
 function FilesEditor({ files, onChange }: { files: CodeFile[]; onChange: (f: CodeFile[]) => void }) {
   const update = (i: number, patch: Partial<CodeFile>) => onChange(files.map((f, j) => (j === i ? { ...f, ...patch } : f)))
@@ -95,25 +104,42 @@ function FilesEditor({ files, onChange }: { files: CodeFile[]; onChange: (f: Cod
   )
 }
 
-export function EntryForm({ entry, initialImage, initialUrl, allTags, allTech, onSave, onClose }: Props) {
+export function EntryForm({ entry, draft, merge, entries, onAddToExisting, allTags, allTech, onSave, onClose }: Props) {
   const editing = !!entry
+  // Fields that start from the entry, with any captured parts added on top.
+  const [start] = useState(() => {
+    if (entry) {
+      const m = merge ? mergeInto(entry, merge) : entry
+      return { url: entry.sourceUrl, name: entry.name, files: m.files, deps: m.dependencies, install: m.installCommand, ref: m.reference }
+    }
+    return {
+      url: draft?.url ?? '',
+      name: draft?.name ?? '',
+      files: draft?.files ?? [],
+      deps: draft?.dependencies ?? [],
+      install: draft?.installCommand ?? '',
+      ref: draft?.reference ?? null,
+    }
+  })
+  const draftClip = entry ? (merge && !entry.clip ? merge.clip : undefined) : draft?.clip
+  const initialImage = draft?.image
   const [image, setImage] = useState<ImageInfo | null>(
     entry ? { image: entry.image, imageW: entry.imageW, imageH: entry.imageH, thumb: entry.thumb } : null,
   )
   const [imageBusy, setImageBusy] = useState(false)
   const [imageError, setImageError] = useState('')
-  const [url, setUrl] = useState(entry?.sourceUrl ?? initialUrl ?? '')
+  const [url, setUrl] = useState(start.url)
   const [urlTouched, setUrlTouched] = useState(false)
-  const [name, setName] = useState(entry?.name ?? '')
+  const [name, setName] = useState(start.name)
   const [tags, setTags] = useState<string[]>(entry?.tags ?? [])
-  const [files, setFiles] = useState<CodeFile[]>(entry?.files.length ? entry.files : [blankFile()])
+  const [files, setFiles] = useState<CodeFile[]>(start.files.length ? start.files : [blankFile()])
   const [type, setType] = useState<ComponentType | ''>(entry?.type ?? '')
   const [tech, setTech] = useState<string[]>(entry?.tech ?? [])
   const [license, setLicense] = useState<License>(entry?.license ?? 'unknown')
-  const [dependencies, setDependencies] = useState<string[]>(entry?.dependencies ?? [])
-  const [installCommand, setInstallCommand] = useState(entry?.installCommand ?? '')
-  const [refHtml, setRefHtml] = useState(entry?.reference?.html ?? '')
-  const [refCss, setRefCss] = useState(entry?.reference?.css ?? '')
+  const [dependencies, setDependencies] = useState<string[]>(start.deps)
+  const [installCommand, setInstallCommand] = useState(start.install)
+  const [refHtml, setRefHtml] = useState(start.ref?.html ?? '')
+  const [refCss, setRefCss] = useState(start.ref?.css ?? '')
   const techSuggestions = useMemo(() => Array.from(new Set([...allTech, ...TECH_SUGGESTIONS])), [allTech])
   const [prompts, setPrompts] = useState<string[]>(entry?.prompts.length ? entry.prompts : [''])
   const [clip, setClip] = useState<ClipInfo | null>(
@@ -123,7 +149,10 @@ export function EntryForm({ entry, initialImage, initialUrl, allTags, allTech, o
   )
   const [clipBusy, setClipBusy] = useState(false)
   const [clipError, setClipError] = useState('')
-  const [more, setMore] = useState(editing)
+  const [more, setMore] = useState(
+    editing || start.files.length > 0 || start.deps.length > 0 || !!start.install || !!start.ref || !!draftClip,
+  )
+  const [dupDismissed, setDupDismissed] = useState(false)
   const [saving, setSaving] = useState(false)
   const [closing, setClosing] = useState(false)
   const imageInput = useRef<HTMLInputElement>(null)
@@ -143,12 +172,23 @@ export function EntryForm({ entry, initialImage, initialUrl, allTags, allTech, o
   // starting point, not a change.
   const fields = JSON.stringify([url, name, tags, files, type, tech, license, dependencies, installCommand, refHtml, refCss, prompts])
   const baseFields = useRef(fields)
-  const baseImage = useRef<Blob | null | undefined>(entry ? entry.image : initialImage ? undefined : null)
+  const baseImage = useRef<Blob | null | undefined>(
+    entry ? entry.image : initialImage || draft?.clip ? undefined : null,
+  )
   if (baseImage.current === undefined && image) baseImage.current = image.image
+  // A clip that arrived with the form is its starting point too, once it has been read.
+  const baseClip = useRef<Blob | null | undefined>(entry ? entry.clip : draftClip ? undefined : null)
+  if (baseClip.current === undefined && clip) baseClip.current = clip.clip
   const dirty =
+    !!merge ||
     fields !== baseFields.current ||
     (baseImage.current !== undefined && (image?.image ?? null) !== baseImage.current) ||
-    (clip?.clip ?? null) !== (entry?.clip ?? null)
+    (baseClip.current !== undefined && (clip?.clip ?? null) !== baseClip.current)
+
+  const duplicate = useMemo(
+    () => (editing || dupDismissed ? null : findDuplicate(entries, url, files)),
+    [editing, dupDismissed, entries, url, files],
+  )
 
   const takeImage = async (file: Blob) => {
     setImageError('')
@@ -177,6 +217,16 @@ export function EntryForm({ entry, initialImage, initialUrl, allTags, allTech, o
 
   useEffect(() => {
     if (initialImage) takeImage(initialImage)
+    if (draftClip) {
+      takeClip(draftClip)
+      // A clip without a screenshot gets its first frame as the screenshot.
+      if (!initialImage && !entry) {
+        setImageBusy(true)
+        posterFrom(draftClip)
+          .then(takeImage)
+          .catch(() => setImageBusy(false))
+      }
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -241,7 +291,7 @@ export function EntryForm({ entry, initialImage, initialUrl, allTags, allTech, o
 
   return (
     <Sheet
-      title={editing ? 'Edit entry' : 'Add component'}
+      title={merge ? 'Add to existing' : editing ? 'Edit entry' : 'Add component'}
       onClose={onClose}
       closing={closing}
       dirty={dirty && !saving}
@@ -277,6 +327,40 @@ export function EntryForm({ entry, initialImage, initialUrl, allTags, allTech, o
           }
         }}
       >
+        {duplicate && (
+          <div className="dup-warn" role="status">
+            <div className="dup-text">
+              <strong>Already in your library</strong>
+              <span>
+                {duplicate.name || domainOf(duplicate.sourceUrl)} has the same{' '}
+                {pageKeyMatch(duplicate.sourceUrl, url) ? 'page' : 'code'}.
+              </span>
+            </div>
+            <div className="dup-actions">
+              {onAddToExisting && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() =>
+                    onAddToExisting(duplicate.id, {
+                      files: files.filter((f) => f.content.trim()),
+                      dependencies,
+                      installCommand: installCommand.trim(),
+                      reference: refHtml.trim() || refCss.trim() ? { html: refHtml, css: refCss } : null,
+                      clip: clip?.clip,
+                    })
+                  }
+                >
+                  Add to existing
+                </button>
+              )}
+              <button type="button" className="btn btn-sm btn-invisible" onClick={() => setDupDismissed(true)}>
+                Save anyway
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="field">
           <span className="label">
             Screenshot <span className="req">Required</span>

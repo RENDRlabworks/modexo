@@ -23,6 +23,9 @@ import { SearchTips } from './components/SearchTips'
 import { Sheet } from './components/Sheet'
 import { createSync, type SyncStatus } from './sync'
 import { parseQuery, search, type Result } from './search'
+import type { Draft, MergeParts } from './draft'
+import * as ext from './extension'
+import { InboxSheet } from './components/InboxSheet'
 import { lastBackup, recordBackup, recordNudge, requestPersistence, shouldNudge } from './protection'
 import {
   ContrastIcon,
@@ -37,11 +40,15 @@ import {
   UploadIcon,
   XIcon,
   PanelIcon,
+  InboxIcon,
 } from './components/Icons'
 
 type SheetState =
-  | { mode: 'add'; image?: Blob; url?: string }
-  | { mode: 'edit'; id: string }
+  /** captureId: the extension inbox item this form came from, removed from the inbox once saved. */
+  | { mode: 'add'; draft?: Draft; captureId?: string }
+  /** merge: captured parts being added to this entry. */
+  | { mode: 'edit'; id: string; merge?: MergeParts; captureId?: string }
+  | { mode: 'inbox' }
   | { mode: 'signin' }
   /** New project when id is missing. addEntryId puts that entry in the new project. */
   | { mode: 'project'; id?: string; addEntryId?: string }
@@ -392,10 +399,81 @@ export default function App() {
     [editProject],
   )
 
-  const openAdd = useCallback((init?: { image?: Blob; url?: string }) => {
+  const openAdd = useCallback((draft?: Draft) => {
     if (state.current.sheet) return
-    setSheet({ mode: 'add', ...init })
+    setSheet({ mode: 'add', draft })
   }, [])
+
+  // The browser extension, when installed: its inbox of captures waiting to be added.
+  const [extVersion, setExtVersion] = useState<string | null>(null)
+  const [inbox, setInbox] = useState<ext.CaptureSummary[]>([])
+  const refreshInbox = useCallback(() => {
+    ext.listInbox().then(setInbox, () => {})
+  }, [])
+
+  const reviewCapture = useCallback(
+    async (id: string) => {
+      const open = state.current.sheet
+      if (open && open.mode !== 'inbox') {
+        toast('Finish the open form first. The capture waits in Inbox.')
+        return
+      }
+      try {
+        const c = await ext.getCapture(id)
+        setSheet({
+          mode: 'add',
+          captureId: id,
+          draft: {
+            image: c.image ?? undefined,
+            clip: c.clip ?? undefined,
+            url: c.url,
+            name: c.name || ext.cleanTitle(c.title),
+            files: c.files,
+            dependencies: c.dependencies,
+            installCommand: c.installCommand,
+            reference: c.reference,
+          },
+        })
+      } catch (err) {
+        toast((err as Error).message, 'error')
+        refreshInbox()
+      }
+    },
+    [toast, refreshInbox],
+  )
+
+  useEffect(() => {
+    let live = true
+    const off = ext.subscribe((e) => {
+      if (e.type === 'changed') refreshInbox()
+      else reviewCapture(e.id)
+    })
+    ext.connect().then((v) => {
+      if (!live || !v) return
+      setExtVersion(v)
+      refreshInbox()
+      // The extension opens the app at #review=<id> when no Modexo tab was open.
+      const m = location.hash.match(/^#review=([\w-]+)$/)
+      if (m) {
+        history.replaceState(history.state, '', location.pathname + location.search)
+        reviewCapture(m[1])
+      }
+    })
+    return () => {
+      live = false
+      off()
+    }
+  }, [refreshInbox, reviewCapture])
+
+  const settleCapture = useCallback(
+    (id: string | undefined) => {
+      if (!id) return
+      ext.removeCapture(id).then(refreshInbox, () =>
+        toast('Saved, but the capture is still in Inbox. Discard it there.', 'error'),
+      )
+    },
+    [refreshInbox, toast],
+  )
 
   const openDetail = useCallback((id: string) => {
     setDetailId(id)
@@ -887,6 +965,13 @@ export default function App() {
                 <SyncButton status={syncStatus} onClick={onSyncButton} />
                 <Menu {...menuProps} />
               </div>
+              {extVersion && inbox.length > 0 && (
+                <button type="button" className="btn inbox-btn" onClick={() => setSheet({ mode: 'inbox' })}>
+                  <InboxIcon />
+                  <span>Inbox</span>
+                  <span className="count count-accent">{inbox.length}</span>
+                </button>
+              )}
               <button type="button" className="btn btn-accent add-btn" onClick={() => openAdd()}>
                 <PlusIcon />
                 <span>Add component</span>
@@ -1162,13 +1247,32 @@ export default function App() {
 
       {sheet && (sheet.mode === 'add' || editEntry) && (
         <EntryForm
-          key={sheet.mode === 'edit' ? `edit:${sheet.id}` : 'add'}
+          key={sheet.mode === 'edit' ? `edit:${sheet.id}` : sheet.mode === 'add' ? `add:${sheet.captureId ?? ''}` : 'add'}
           entry={editEntry}
-          initialImage={sheet.mode === 'add' ? sheet.image : undefined}
-          initialUrl={sheet.mode === 'add' ? sheet.url : undefined}
+          draft={sheet.mode === 'add' ? sheet.draft : undefined}
+          merge={sheet.mode === 'edit' ? sheet.merge : undefined}
+          entries={entries ?? []}
+          onAddToExisting={(id, merge) =>
+            setSheet({ mode: 'edit', id, merge, captureId: sheet.mode === 'add' ? sheet.captureId : undefined })
+          }
           allTags={allTags}
           allTech={allTech}
-          onSave={saveEntry}
+          onSave={async (e) => {
+            await saveEntry(e)
+            settleCapture(sheet.mode === 'add' || sheet.mode === 'edit' ? sheet.captureId : undefined)
+          }}
+          onClose={() => setSheet(null)}
+        />
+      )}
+
+      {sheet?.mode === 'inbox' && (
+        <InboxSheet
+          items={inbox}
+          onReview={reviewCapture}
+          onDiscard={async (id) => {
+            await ext.removeCapture(id)
+            refreshInbox()
+          }}
           onClose={() => setSheet(null)}
         />
       )}
