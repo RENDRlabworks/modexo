@@ -32,6 +32,7 @@ import {
   SyncIcon,
   UploadIcon,
   XIcon,
+  PanelIcon,
 } from './components/Icons'
 
 type SheetState =
@@ -93,6 +94,15 @@ function readSize(): number {
 const ratioOf = (e: Entry) => cardRatio(e.imageW, e.imageH)
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
+const RAIL_KEY = 'modexo:rail'
+const readRail = () => {
+  try {
+    return localStorage.getItem(RAIL_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+const isDesktop = () => matchMedia('(min-width: 1024px)').matches
 
 function matches(e: Entry, tokens: string[]) {
   if (!tokens.length) return true
@@ -133,6 +143,19 @@ export default function App() {
   const [freshId, setFreshId] = useState<string | null>(null)
   const [dragging, setDragging] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
+  const sideSearchRef = useRef<HTMLInputElement>(null)
+  const [rail, setRailState] = useState(readRail)
+  const setRail = useCallback((v: boolean) => {
+    setRailState(v)
+    try {
+      if (v) localStorage.setItem(RAIL_KEY, '1')
+      else localStorage.removeItem(RAIL_KEY)
+    } catch {
+      /* storage blocked */
+    }
+  }, [])
+  const railRef = useRef(rail)
+  railRef.current = rail
   const pendingTag = useRef<string | null>(null)
   const pendingProject = useRef<string | null>(null)
   const state = useRef({ detailId, sheet, entries, projects, palette })
@@ -588,10 +611,20 @@ export default function App() {
         setPalette((p) => !p)
         return
       }
+      if (e.key === '\\' && (e.metaKey || e.ctrlKey) && !state.current.sheet && isDesktop()) {
+        e.preventDefault()
+        setRail(!railRef.current)
+        return
+      }
       if (state.current.sheet || state.current.detailId || state.current.palette || isTyping(e.target)) return
       if (e.key === '/' && !e.metaKey && !e.ctrlKey) {
         e.preventDefault()
         searchRef.current?.focus()
+      }
+      if (e.key.toLowerCase() === 'f' && !e.metaKey && !e.ctrlKey && !e.altKey && isDesktop()) {
+        e.preventDefault()
+        setRail(false)
+        sideSearchRef.current?.focus()
       }
     }
     window.addEventListener('paste', onPaste)
@@ -671,6 +704,15 @@ export default function App() {
       ...(signedIn
         ? [{ id: 'sync', group: 'Actions', label: 'Sync now', icon: <SyncIcon />, run: () => sync.syncNow() }]
         : []),
+      {
+        id: 'rail',
+        group: 'Actions',
+        label: rail ? 'Expand sidebar' : 'Collapse sidebar',
+        keywords: 'sidebar rail collapse expand',
+        hint: isMac ? '⌘ \\' : 'Ctrl \\',
+        icon: <PanelIcon />,
+        run: () => setRail(!rail),
+      },
       ...(['dark', 'light', 'system'] as Theme[])
         .filter((t) => t !== theme)
         .map((t) => ({
@@ -719,7 +761,7 @@ export default function App() {
       })
     }
     return list
-  }, [entries, projects, projectCounts, facets.types, theme, signedIn, sync, openAdd, goHome, doExport, openProject, openDetail])
+  }, [entries, projects, projectCounts, facets.types, theme, signedIn, sync, openAdd, goHome, doExport, openProject, openDetail, rail, setRail])
 
   const menuProps = {
     count: entries?.length ?? 0,
@@ -743,7 +785,7 @@ export default function App() {
   ]
 
   return (
-    <div className="app">
+    <div className={`app${rail ? ' is-rail' : ''}`}>
       <Sidebar
         total={entries?.length ?? 0}
         projects={projects}
@@ -754,14 +796,14 @@ export default function App() {
         facets={facets}
         filters={filters}
         onToggle={toggleFilter}
-        onClearFilters={() => setFilters(NO_FILTERS)}
+        onClear={(g) => setFilters(g ? { ...filters, [g]: [] } : NO_FILTERS)}
         onHome={goHome}
-        footer={
-          <>
-            <SyncButton status={syncStatus} onClick={onSyncButton} labeled />
-            <Menu {...menuProps} placement="up" label="Settings" />
-          </>
-        }
+        rail={rail}
+        onRail={setRail}
+        searchRef={sideSearchRef}
+        sync={syncStatus}
+        onSync={onSyncButton}
+        settings={<Menu {...menuProps} placement="up" label="Settings" nav />}
       />
 
       <div className="content">

@@ -176,3 +176,28 @@ export const CommandIcon = (p: P) => (
     <path d="M6 6V4.5A1.5 1.5 0 1 0 4.5 6H6Zm0 0v4m0-4h4m-4 4v1.5A1.5 1.5 0 1 1 4.5 10H6Zm0 0h4m0-4V4.5A1.5 1.5 0 1 1 11.5 6H10Zm0 0v4m0 0v1.5a1.5 1.5 0 1 0 1.5-1.5H10Z" />
   </Svg>
 )
+export const PanelIcon = (p: P) => (
+  <Svg {...p}>
+    <rect x="2" y="2.5" width="12" height="11" rx="2" />
+    <path d="M6.25 2.5v11" />
+  </Svg>
+)
+export const ShapesIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M4.5 2 7 6.5H2z" />
+    <circle cx="11.5" cy="4.5" r="2.5" />
+    <rect x="2" y="9.5" width="5" height="4.5" rx="1" />
+    <rect x="9" y="9.5" width="5" height="4.5" rx="1" />
+  </Svg>
+)
+export const CodeIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="m5.5 4.5-3.5 3.5 3.5 3.5M10.5 4.5 14 8l-3.5 3.5" />
+  </Svg>
+)
+export const TagIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M2 2.9V8a1 1 0 0 0 .3.7l5.9 5.9a1.3 1.3 0 0 0 1.8 0l4.6-4.6a1.3 1.3 0 0 0 0-1.8L8.7 2.3A1 1 0 0 0 8 2H2.9a.9.9 0 0 0-.9.9z" />
+    <circle cx="5.25" cy="5.25" r=".75" fill="currentColor" />
+  </Svg>
+)
