@@ -41,7 +41,10 @@ import {
   XIcon,
   PanelIcon,
   InboxIcon,
+  SparkleIcon,
 } from './components/Icons'
+import { AiSettingsSheet } from './components/AiSettings'
+import { ruleFill } from './autofill'
 
 type SheetState =
   /** captureId: the extension inbox item this form came from, removed from the inbox once saved. */
@@ -55,6 +58,7 @@ type SheetState =
   /** Phone only: project picker and filters. */
   | { mode: 'projects' }
   | { mode: 'filters' }
+  | { mode: 'ai' }
   | null
 
 const THEME_KEY = 'modexo:theme'
@@ -568,6 +572,52 @@ export default function App() {
     [passes, toast, sync, project, addToProject],
   )
 
+  /** Runs the rules over the whole library and fills fields that are still empty. */
+  const fillMissing = useCallback(async () => {
+    const now = Date.now()
+    const changed: Entry[] = []
+    for (const e of state.current.entries ?? []) {
+      const r = ruleFill({
+        name: e.name,
+        sourceUrl: e.sourceUrl,
+        tags: e.tags,
+        files: e.files,
+        dependencies: e.dependencies,
+        installCommand: e.installCommand,
+        reference: e.reference,
+      })
+      const next: Entry = {
+        ...e,
+        name: e.name || r.name,
+        type: e.type || r.type,
+        tech: e.tech.length ? e.tech : r.tech,
+        dependencies: e.dependencies.length ? e.dependencies : r.dependencies,
+        license: e.license === 'unknown' && r.license ? r.license : e.license,
+      }
+      const same =
+        next.name === e.name &&
+        next.type === e.type &&
+        next.tech === e.tech &&
+        next.dependencies === e.dependencies &&
+        next.license === e.license
+      if (!same) changed.push({ ...next, updatedAt: now })
+    }
+    if (!changed.length) {
+      toast('Nothing to fill in. The rules found no gaps they can fill.')
+      return
+    }
+    try {
+      for (const e of changed) await db.put(e)
+    } catch (err) {
+      toast(`Could not save: ${(err as Error).message}`, 'error')
+      return
+    }
+    const byId = new Map(changed.map((e) => [e.id, e]))
+    setEntries((list) => (list ?? []).map((e) => byId.get(e.id) ?? e))
+    toast(`Filled in details on ${changed.length} ${changed.length === 1 ? 'entry' : 'entries'}`)
+    sync.request()
+  }, [toast, sync])
+
   const saveProject = useCallback(
     async (fields: Pick<Project, 'name' | 'link' | 'notes'>) => {
       const s = state.current.sheet
@@ -807,6 +857,22 @@ export default function App() {
         ? [{ id: 'sync', group: 'Actions', label: 'Sync now', icon: <SyncIcon />, run: () => sync.syncNow() }]
         : []),
       {
+        id: 'fill-missing',
+        group: 'Actions',
+        label: 'Fill in missing details',
+        keywords: 'auto fill type tech dependencies license rules',
+        icon: <SparkleIcon />,
+        run: () => fillMissing(),
+      },
+      {
+        id: 'ai-settings',
+        group: 'Actions',
+        label: 'AI fill settings',
+        keywords: 'api key anthropic claude openai openrouter ollama model',
+        icon: <SparkleIcon />,
+        run: () => setSheet({ mode: 'ai' }),
+      },
+      {
         id: 'rail',
         group: 'Actions',
         label: rail ? 'Expand sidebar' : 'Collapse sidebar',
@@ -863,7 +929,7 @@ export default function App() {
       })
     }
     return list
-  }, [entries, projects, projectCounts, facets.types, theme, signedIn, sync, openAdd, goHome, doExport, openProject, openDetail, rail, setRail])
+  }, [entries, projects, projectCounts, facets.types, theme, signedIn, sync, openAdd, goHome, doExport, openProject, openDetail, rail, setRail, fillMissing])
 
   const menuProps = {
     count: entries?.length ?? 0,
@@ -878,6 +944,8 @@ export default function App() {
       await sync.signOut()
       toast('Signed out of sync. Entries on this device stay here.')
     },
+    onAiSettings: () => setSheet({ mode: 'ai' }),
+    onFillMissing: () => fillMissing(),
   }
 
   const filterChips = [
@@ -1264,6 +1332,8 @@ export default function App() {
           onClose={() => setSheet(null)}
         />
       )}
+
+      {sheet?.mode === 'ai' && <AiSettingsSheet onClose={() => setSheet(null)} onSaved={(t) => toast(t)} />}
 
       {sheet?.mode === 'inbox' && (
         <InboxSheet

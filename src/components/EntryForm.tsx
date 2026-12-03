@@ -16,9 +16,12 @@ import {
   type ClipInfo,
   type ImageInfo,
 } from '../media'
+import { ruleFill } from '../autofill'
+import { aiFill, aiReady, loadAi } from '../ai'
 import { Sheet } from './Sheet'
 import { TagInput } from './TagInput'
-import { FilmIcon, ImageIcon, PlusIcon, XIcon } from './Icons'
+import { AiSetupInline, useAiSettings } from './AiSettings'
+import { FilmIcon, ImageIcon, PlusIcon, SparkleIcon, XIcon } from './Icons'
 
 interface Props {
   entry?: Entry
@@ -37,6 +40,10 @@ interface Props {
 }
 
 const blankFile = (): CodeFile => ({ name: '', lang: '', content: '' })
+
+/** Fields the rules can fill. One stays filled by the rules until someone edits it. */
+type AutoField = 'name' | 'type' | 'tech' | 'deps' | 'license'
+const isEmpty = (v: string | string[]) => (Array.isArray(v) ? v.length === 0 : !v || v === 'unknown')
 const pageKeyMatch = (a: string, b: string) => !!pageKey(a) && pageKey(a) === pageKey(b)
 
 function FilesEditor({ files, onChange }: { files: CodeFile[]; onChange: (f: CodeFile[]) => void }) {
@@ -108,19 +115,46 @@ export function EntryForm({ entry, draft, merge, entries, onAddToExisting, allTa
   const editing = !!entry
   // Fields that start from the entry, with any captured parts added on top.
   const [start] = useState(() => {
-    if (entry) {
-      const m = merge ? mergeInto(entry, merge) : entry
-      return { url: entry.sourceUrl, name: entry.name, files: m.files, deps: m.dependencies, install: m.installCommand, ref: m.reference }
+    const base = entry
+      ? (() => {
+          const m = merge ? mergeInto(entry, merge) : entry
+          return { url: entry.sourceUrl, name: entry.name, files: m.files, deps: m.dependencies, install: m.installCommand, ref: m.reference }
+        })()
+      : {
+          url: draft?.url ?? '',
+          name: draft?.name ?? '',
+          files: draft?.files ?? [],
+          deps: draft?.dependencies ?? [],
+          install: draft?.installCommand ?? '',
+          ref: draft?.reference ?? null,
+        }
+    // Rules fill what is still empty. Those fields stay theirs until someone edits them.
+    const r = ruleFill({
+      name: base.name,
+      sourceUrl: base.url,
+      tags: entry?.tags ?? [],
+      files: base.files,
+      dependencies: base.deps,
+      installCommand: base.install,
+      reference: base.ref,
+    })
+    const auto: Partial<Record<AutoField, string>> = {}
+    const pick = <T extends string | string[]>(field: AutoField, have: T, rule: T): T => {
+      if (!isEmpty(have)) return have
+      auto[field] = JSON.stringify(rule)
+      return rule
     }
     return {
-      url: draft?.url ?? '',
-      name: draft?.name ?? '',
-      files: draft?.files ?? [],
-      deps: draft?.dependencies ?? [],
-      install: draft?.installCommand ?? '',
-      ref: draft?.reference ?? null,
+      ...base,
+      name: pick('name', base.name, r.name),
+      type: pick<ComponentType | ''>('type', entry?.type ?? '', r.type),
+      tech: pick('tech', entry?.tech ?? [], r.tech),
+      deps: pick('deps', base.deps, r.dependencies),
+      license: pick<License>('license', entry?.license ?? 'unknown', r.license || 'unknown'),
+      auto,
     }
   })
+  const auto = useRef(start.auto)
   const draftClip = entry ? (merge && !entry.clip ? merge.clip : undefined) : draft?.clip
   const initialImage = draft?.image
   const [image, setImage] = useState<ImageInfo | null>(
@@ -133,9 +167,9 @@ export function EntryForm({ entry, draft, merge, entries, onAddToExisting, allTa
   const [name, setName] = useState(start.name)
   const [tags, setTags] = useState<string[]>(entry?.tags ?? [])
   const [files, setFiles] = useState<CodeFile[]>(start.files.length ? start.files : [blankFile()])
-  const [type, setType] = useState<ComponentType | ''>(entry?.type ?? '')
-  const [tech, setTech] = useState<string[]>(entry?.tech ?? [])
-  const [license, setLicense] = useState<License>(entry?.license ?? 'unknown')
+  const [type, setType] = useState<ComponentType | ''>(start.type)
+  const [tech, setTech] = useState<string[]>(start.tech)
+  const [license, setLicense] = useState<License>(start.license)
   const [dependencies, setDependencies] = useState<string[]>(start.deps)
   const [installCommand, setInstallCommand] = useState(start.install)
   const [refHtml, setRefHtml] = useState(start.ref?.html ?? '')
@@ -189,6 +223,109 @@ export function EntryForm({ entry, draft, merge, entries, onAddToExisting, allTa
     () => (editing || dupDismissed ? null : findDuplicate(entries, url, files)),
     [editing, dupDismissed, entries, url, files],
   )
+
+  // ---------------------------------------------------------------- auto-fill
+
+  const isAuto = (field: AutoField, v: string | string[]) =>
+    auto.current[field] !== undefined && auto.current[field] === JSON.stringify(v)
+  const autoHint = (field: AutoField, v: string | string[]) =>
+    isAuto(field, v) && !isEmpty(v) ? <span className="hint hint-auto">Auto</span> : null
+
+  // As code, links and names come in, the rules refill the fields nobody has edited yet.
+  useEffect(() => {
+    const r = ruleFill({ name, sourceUrl: url, tags, files, dependencies, installCommand, reference: null })
+    const apply = <T extends string | string[]>(field: AutoField, cur: T, next: T, set: (v: T) => void) => {
+      if (!isAuto(field, cur)) return
+      const j = JSON.stringify(next)
+      if (j === auto.current[field]) return
+      auto.current[field] = j
+      set(next)
+    }
+    apply('name', name, r.name, setName)
+    apply<ComponentType | ''>('type', type, r.type, setType)
+    apply('tech', tech, r.tech, setTech)
+    apply('deps', dependencies, r.dependencies, setDependencies)
+    apply<License>('license', license, r.license || 'unknown', setLicense)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [name, url, tags, files, dependencies, installCommand])
+
+  const ai = useAiSettings()
+  const [aiBusy, setAiBusy] = useState(false)
+  const [aiNote, setAiNote] = useState('')
+  const [aiError, setAiError] = useState('')
+  const [aiSetup, setAiSetup] = useState(false)
+  const aiAbort = useRef<AbortController | null>(null)
+  useEffect(() => () => aiAbort.current?.abort(), [])
+
+  const runAi = async () => {
+    if (!image) return
+    aiAbort.current?.abort()
+    const ctl = new AbortController()
+    aiAbort.current = ctl
+    setAiBusy(true)
+    setAiError('')
+    setAiNote('')
+    try {
+      const res = await aiFill(
+        loadAi(),
+        {
+          image: image.image,
+          name,
+          sourceUrl: normalized || url,
+          tags,
+          tech,
+          files: files.filter((f) => f.content.trim()),
+          dependencies,
+          reference: refHtml.trim() || refCss.trim() ? { html: refHtml, css: refCss } : null,
+        },
+        ctl.signal,
+      )
+      if (ctl.signal.aborted) return
+      const filled: string[] = []
+      if (res.name && (!name.trim() || isAuto('name', name))) {
+        filled.push('name')
+        delete auto.current.name
+        setName(res.name)
+      }
+      if (res.type && (!type || isAuto('type', type))) {
+        filled.push('type')
+        delete auto.current.type
+        setType(res.type)
+      }
+      const newTech = res.tech.filter((t) => !tech.includes(t))
+      if (newTech.length) {
+        filled.push('tech')
+        delete auto.current.tech
+        setTech((cur) => [...cur, ...newTech.filter((t) => !cur.includes(t))])
+      }
+      if (res.prompt && !prompts.some((p) => p.trim() === res.prompt)) {
+        filled.push('a prompt')
+        setMore(true)
+        setPrompts((cur) => {
+          const kept = cur.filter((p) => p.trim())
+          return [...kept, res.prompt]
+        })
+      }
+      setAiNote(
+        filled.length
+          ? `Filled ${filled.length > 1 ? `${filled.slice(0, -1).join(', ')} and ${filled[filled.length - 1]}` : filled[0]}`
+          : 'Nothing new to add',
+      )
+    } catch (err) {
+      if (!ctl.signal.aborted) setAiError((err as Error).message)
+    } finally {
+      if (aiAbort.current === ctl) {
+        aiAbort.current = null
+        setAiBusy(false)
+      }
+    }
+  }
+
+  const stopAi = () => {
+    aiAbort.current?.abort()
+    aiAbort.current = null
+    setAiBusy(false)
+  }
 
   const takeImage = async (file: Blob) => {
     setImageError('')
@@ -427,9 +564,47 @@ export function EntryForm({ entry, draft, merge, entries, onAddToExisting, allTa
           {urlError && <p className="field-error">{urlError}</p>}
         </div>
 
+        {image && (
+          <div className="field">
+            <div className="ai-fill">
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={aiBusy || imageBusy}
+                onClick={() => (aiReady(ai) ? runAi() : setAiSetup(true))}
+              >
+                <SparkleIcon /> {aiBusy ? 'Filling' : 'Fill with AI'}
+              </button>
+              {aiBusy ? (
+                <button type="button" className="btn btn-sm btn-invisible" onClick={stopAi}>
+                  Stop
+                </button>
+              ) : (
+                <span className="ai-fill-note" role="status">
+                  {aiNote || (aiReady(ai) ? 'Name, type, tech and a recreate prompt' : 'Uses your own API key')}
+                </span>
+              )}
+            </div>
+            {aiError && (
+              <p className="field-error" role="alert">
+                {aiError}
+              </p>
+            )}
+            {aiSetup && !aiBusy && (
+              <AiSetupInline
+                onSaved={() => {
+                  setAiSetup(false)
+                  runAi()
+                }}
+                onCancel={() => setAiSetup(false)}
+              />
+            )}
+          </div>
+        )}
+
         <div className="field">
           <label className="label" htmlFor="f-name">
-            Name
+            Name {autoHint('name', name)}
           </label>
           <input
             id="f-name"
@@ -451,7 +626,7 @@ export function EntryForm({ entry, draft, merge, entries, onAddToExisting, allTa
         <div className="field-row">
           <div className="field">
             <label className="label" htmlFor="f-type">
-              Type
+              Type {autoHint('type', type)}
             </label>
             <select
               id="f-type"
@@ -469,7 +644,7 @@ export function EntryForm({ entry, draft, merge, entries, onAddToExisting, allTa
           </div>
           <div className="field">
             <label className="label" htmlFor="f-license">
-              License
+              License {autoHint('license', license)}
             </label>
             <select
               id="f-license"
@@ -488,7 +663,7 @@ export function EntryForm({ entry, draft, merge, entries, onAddToExisting, allTa
 
         <div className="field">
           <label className="label" htmlFor="f-tech">
-            Tech
+            Tech {autoHint('tech', tech)}
           </label>
           <TagInput
             id="f-tech"
@@ -510,7 +685,7 @@ export function EntryForm({ entry, draft, merge, entries, onAddToExisting, allTa
 
             <div className="field">
               <label className="label" htmlFor="f-deps">
-                Dependencies
+                Dependencies {autoHint('deps', dependencies)}
               </label>
               <TagInput
                 id="f-deps"

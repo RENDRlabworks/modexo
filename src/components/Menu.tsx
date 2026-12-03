@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { SyncStatus } from '../sync'
 import { describeSync, relativeTime } from './SyncButton'
 import { backupIsFresh, isPersisted, lastBackup, NUDGE_AFTER, type Backup } from '../protection'
-import { CloudIcon, ContrastIcon, DownloadIcon, KebabIcon, SettingsIcon, SyncIcon, UploadIcon } from './Icons'
+import { CloudIcon, ContrastIcon, DownloadIcon, KebabIcon, SettingsIcon, SparkleIcon, SyncIcon, UploadIcon } from './Icons'
 
 export type Theme = 'system' | 'light' | 'dark'
 
@@ -16,6 +16,8 @@ interface Props {
   onSyncNow: () => void
   onSignIn: () => void
   onSignOut: () => void
+  onAiSettings: () => void
+  onFillMissing: () => void
   /** Opens upward, for a trigger at the bottom of the screen. */
   placement?: 'down' | 'up'
   /** Shows a labeled trigger instead of an icon-only one. */
@@ -40,6 +42,8 @@ export function Menu({
   onSyncNow,
   onSignIn,
   onSignOut,
+  onAiSettings,
+  onFillMissing,
   placement = 'down',
   label,
   nav,
@@ -194,6 +198,30 @@ export function Menu({
             }}
           >
             <UploadIcon /> Import library
+          </button>
+          <div className="menu-sep" />
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            disabled={!count}
+            onClick={() => {
+              setOpen(false)
+              onFillMissing()
+            }}
+          >
+            <SparkleIcon /> Fill in missing details
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            onClick={() => {
+              setOpen(false)
+              onAiSettings()
+            }}
+          >
+            <SparkleIcon /> AI fill settings
           </button>
           <div className="menu-sep" />
           <div className="menu-theme">
