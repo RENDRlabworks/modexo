@@ -141,7 +141,7 @@ function declarations(e: Element, cs: CSSStyleDeclaration, parent: CSSStyleDecla
 }
 
 function pseudo(e: Element, which: '::before' | '::after'): string[] {
-  const cs = getComputedStyle(e, which)
+  const cs = viewOf(e).getComputedStyle(e, which)
   const content = cs.getPropertyValue('content')
   if (!content || content === 'none' || content === 'normal') return []
   const def = defaultsFor('span', null)
@@ -158,17 +158,18 @@ function pseudo(e: Element, which: '::before' | '::after'): string[] {
 }
 
 /** @keyframes rules the captured elements use, from stylesheets the page lets us read. */
-function keyframes(names: Set<string>): string[] {
+function keyframes(doc: Document, names: Set<string>): string[] {
   const out: string[] = []
   const walk = (rules: CSSRuleList) => {
     for (const r of Array.from(rules)) {
-      if (r instanceof CSSKeyframesRule && names.has(r.name)) {
+      // By type, not instanceof: rules from an iframe belong to its own window's classes.
+      if (r.type === CSSRule.KEYFRAMES_RULE && names.has((r as CSSKeyframesRule).name)) {
         out.push(r.cssText)
-        names.delete(r.name)
+        names.delete((r as CSSKeyframesRule).name)
       } else if ('cssRules' in r && (r as CSSGroupingRule).cssRules) walk((r as CSSGroupingRule).cssRules)
     }
   }
-  for (const sheet of Array.from(document.styleSheets)) {
+  for (const sheet of Array.from(doc.styleSheets)) {
     try {
       walk(sheet.cssRules)
     } catch {
@@ -177,6 +178,9 @@ function keyframes(names: Set<string>): string[] {
   }
   return out
 }
+
+/** The window an element lives in, which differs from ours inside an iframe. */
+const viewOf = (e: Element) => e.ownerDocument.defaultView ?? window
 
 export function extractReference(root: Element): { html: string; css: string } {
   const clone = root.cloneNode(true) as Element
@@ -197,7 +201,7 @@ export function extractReference(root: Element): { html: string; css: string } {
     // Event handler attributes are noise for a reference.
     for (const a of Array.from(copy.attributes)) if (/^on/i.test(a.name)) copy.removeAttribute(a.name)
     if (i >= MAX_NODES) return
-    const cs = getComputedStyle(orig)
+    const cs = viewOf(orig).getComputedStyle(orig)
     styles.set(orig, cs)
     copy.setAttribute('data-mx', String(i))
     const parentCs = orig === root ? null : (styles.get(orig.parentElement!) ?? null)
@@ -216,7 +220,7 @@ export function extractReference(root: Element): { html: string; css: string } {
 
   let html = clone.outerHTML
   if (html.length > MAX_HTML) html = `${html.slice(0, MAX_HTML)}\n<!-- Cut off: the element's HTML was longer than ${MAX_HTML / 1000} KB. -->`
-  let css = [...blocks, ...keyframes(anims)].join('\n\n')
+  let css = [...blocks, ...keyframes(root.ownerDocument, anims)].join('\n\n')
   if (originals.length > MAX_NODES) css += `\n\n/* Styles cover the first ${MAX_NODES} elements of ${originals.length}. */`
   if (css.length > MAX_CSS) css = `${css.slice(0, MAX_CSS)}\n/* Cut off: the CSS was longer than ${MAX_CSS / 1000} KB. */`
   return { html, css }

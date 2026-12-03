@@ -28,6 +28,9 @@ kbd { font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; padding: 1px 5p
 .toast-text { flex: 1; min-width: 0; }
 .toast-text small { display: block; color: #a1a1aa; font-size: 12px; }
 @keyframes rise { from { opacity: 0; translate: 0 8px } }
+.catch { position: fixed; inset: 0; pointer-events: auto; cursor: crosshair; background: transparent; }
+.btn.sm { height: 24px; padding: 0 9px; border-radius: 999px; font-size: 12px; }
+.sink { position: fixed; width: 1px; height: 1px; opacity: 0; outline: none; }
 .shade { position: fixed; inset: 0; pointer-events: auto; cursor: crosshair; background: rgba(0,0,0,.28); }
 .box { position: fixed; border: 1.5px solid #c8f53c; box-shadow: 0 0 0 9999px rgba(0,0,0,.42); pointer-events: none; }
 .size { position: absolute; left: -1.5px; top: calc(100% + 6px); padding: 2px 6px; border-radius: 5px; background: #c8f53c; color: #0a0f00; font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; }
@@ -97,6 +100,44 @@ export function el<K extends keyof HTMLElementTagNameMap>(
 }
 
 export const isOurs = (t: EventTarget | null) => t === host
+
+/**
+ * Pulls keyboard focus back to the page itself. When focus sits inside an iframe (a component
+ * preview, say), key presses go to the iframe and Escape never reaches the capture UI.
+ */
+function takeFocus() {
+  const layer = ui()
+  let sink = layer.querySelector<HTMLDivElement>('.sink')
+  if (!sink) {
+    sink = el('div', { class: 'sink', tabIndex: -1 })
+    layer.append(sink)
+  }
+  const active = document.activeElement
+  if (active instanceof HTMLIFrameElement || active instanceof HTMLFrameElement) active.blur()
+  window.focus()
+  sink.focus({ preventScroll: true })
+}
+
+/** The element's box in the top page's viewport, adding the offsets of any frames it sits in. */
+export function rectOf(e: Element) {
+  const r = e.getBoundingClientRect()
+  let left = r.left
+  let top = r.top
+  let win = e.ownerDocument.defaultView
+  while (win && win !== window) {
+    const frame = win.frameElement
+    if (!frame) break
+    const fr = frame.getBoundingClientRect()
+    left += fr.left + frame.clientLeft
+    top += fr.top + frame.clientTop
+    win = frame.ownerDocument.defaultView
+  }
+  return { left, top, width: r.width, height: r.height, right: left + r.width, bottom: top + r.height }
+}
+
+/** A Cancel button for the hint bar, for when Escape can't get through. */
+export const cancelButton = (run: () => void) =>
+  el('button', { class: 'btn sm', textContent: 'Cancel', onclick: (e: MouseEvent) => (e.stopPropagation(), run()) })
 
 /** Hides the capture UI for a screenshot, waiting until the page has painted without it. */
 export async function hidden<T>(fn: () => Promise<T>): Promise<T> {
@@ -175,6 +216,7 @@ export const pageMeta = (name: string) => ({ url: location.href, title: document
 
 /** Escape always leaves the current mode, whatever has focus. */
 export function onEscape(fn: () => void) {
+  takeFocus()
   const h = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       e.preventDefault()

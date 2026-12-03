@@ -1,4 +1,4 @@
-import { el, onEscape, ui, type Rect } from './ui'
+import { cancelButton, el, onEscape, ui, type Rect } from './ui'
 
 /**
  * Lets the user drag out a region of the viewport. Enter takes the whole view, Escape cancels.
@@ -19,7 +19,7 @@ export function selectRegion(hint: string): Promise<Rect | null> {
       el('kbd', { textContent: 'Enter' }),
       'whole view',
       el('kbd', { textContent: 'Esc' }),
-      'cancel',
+      cancelButton(() => done(null)),
     )
     const layer = ui()
     layer.append(shade, box, bar)

@@ -42,7 +42,7 @@ The extension in `extension/` captures from any page in Chrome, Arc, Edge or Bra
 - **Install it**: run `npm run build:extension`, open `chrome://extensions`, turn on Developer mode, choose Load unpacked and pick `extension/dist`. For working on the app locally, `npm run dev:extension` builds one that also talks to `localhost`.
 - **Capture**: click the Modexo icon, or use a shortcut:
   - **Screenshot an area** (Alt+Shift+S): drag over part of the page. Enter takes the whole view.
-  - **Pick an element** (Alt+Shift+E): hover and click. Arrow up and down widen or narrow the pick. Saves a screenshot plus the element's HTML and the computed CSS that styles it, keyframes included, as a reference.
+  - **Pick an element** (Alt+Shift+E): hover and click. Arrow up and down widen or narrow the pick. Component previews shown in an iframe work too: on the same site the picker reaches the element inside, otherwise it picks the whole preview. Saves a screenshot plus the element's HTML and the computed CSS that styles it, keyframes included, as a reference.
   - **Save code blocks** (Alt+Shift+C): lists every code block on the page, including ones hidden behind tabs, with file names and languages read from the page. Untick what you don't need. Repeated npm, pnpm and yarn install tabs collapse into one install command, and its packages become the dependencies.
   - **Record a clip**: drag over part of the page, and recording starts after a three second countdown. It stops at Stop, Esc, the toolbar button, or 20 seconds.
   - **Save a video**: saves the video file from a post when the site allows it and it is 20 seconds or shorter. Otherwise Record it records the video's area instead.
