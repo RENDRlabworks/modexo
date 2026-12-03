@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { SyncStatus } from '../sync'
 import { describeSync } from './SyncButton'
-import { CloudIcon, ContrastIcon, DownloadIcon, KebabIcon, SyncIcon, UploadIcon } from './Icons'
+import { CloudIcon, ContrastIcon, DownloadIcon, KebabIcon, SettingsIcon, SyncIcon, UploadIcon } from './Icons'
 
 export type Theme = 'system' | 'light' | 'dark'
 
@@ -15,6 +15,10 @@ interface Props {
   onSyncNow: () => void
   onSignIn: () => void
   onSignOut: () => void
+  /** Opens upward, for a trigger at the bottom of the screen. */
+  placement?: 'down' | 'up'
+  /** Shows a labeled trigger instead of an icon-only one. */
+  label?: string
 }
 
 function formatBytes(n: number) {
@@ -23,7 +27,19 @@ function formatBytes(n: number) {
   return `${(n / 1024 ** 3).toFixed(2)} GB`
 }
 
-export function Menu({ count, theme, onTheme, onExport, onImport, sync, onSyncNow, onSignIn, onSignOut }: Props) {
+export function Menu({
+  count,
+  theme,
+  onTheme,
+  onExport,
+  onImport,
+  sync,
+  onSyncNow,
+  onSignIn,
+  onSignOut,
+  placement = 'down',
+  label,
+}: Props) {
   const signedIn = ['synced', 'syncing', 'offline', 'error'].includes(sync.state)
   const [open, setOpen] = useState(false)
   const [usage, setUsage] = useState('')
@@ -49,16 +65,22 @@ export function Menu({ count, theme, onTheme, onExport, onImport, sync, onSyncNo
   }, [open])
 
   return (
-    <div className="menu" ref={ref}>
+    <div className={`menu${placement === 'up' ? ' menu-up' : ''}`} ref={ref}>
       <button
         type="button"
-        className="btn btn-icon"
-        aria-label="Library menu"
+        className={label ? 'btn btn-invisible menu-labeled' : 'btn btn-icon'}
+        aria-label={label ? undefined : 'Library menu'}
         aria-expanded={open}
         aria-haspopup="menu"
         onClick={() => setOpen(!open)}
       >
-        <KebabIcon />
+        {label ? (
+          <>
+            <SettingsIcon /> <span>{label}</span>
+          </>
+        ) : (
+          <KebabIcon />
+        )}
       </button>
       <input
         ref={fileRef}
@@ -149,7 +171,7 @@ export function Menu({ count, theme, onTheme, onExport, onImport, sync, onSyncNo
             <ContrastIcon />
             <span>Theme</span>
             <div className="segmented" role="radiogroup" aria-label="Theme">
-              {(['system', 'light', 'dark'] as Theme[]).map((t) => (
+              {(['dark', 'light', 'system'] as Theme[]).map((t) => (
                 <button
                   key={t}
                   type="button"

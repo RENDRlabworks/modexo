@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Entry, Project } from '../types'
-import { blobUrl, domainOf, formatSeconds, thumbPosition } from '../media'
+import { MAX_CARD_RATIO, blobUrl, domainOf, formatSeconds, thumbPosition } from '../media'
 import { langForFile } from '../highlight'
 import { licenseLabel, typeLabel } from '../taxonomy'
+import { entryBundle, installFor } from '../bundle'
 import { CodeBlock } from './CodeBlock'
 import { CopyButton } from './CopyButton'
-import { ExternalIcon, PencilIcon, PlusIcon, TrashIcon, XIcon } from './Icons'
+import { ExternalIcon, PencilIcon, PlusIcon, SparkleIcon, TrashIcon, XIcon } from './Icons'
 
 const OPEN_MS = 480
 const CLOSE_MS = 360
@@ -27,10 +28,7 @@ interface Props {
   onOpenProject: (projectId: string) => void
 }
 
-/** Shell command for the entry's dependencies: the saved one, or npm i with the package list. */
-export function installCommandFor(e: Pick<Entry, 'installCommand' | 'dependencies'>) {
-  return e.installCommand || (e.dependencies.length ? `npm i ${e.dependencies.join(' ')}` : '')
-}
+type DetailTab = 'code' | 'prompts' | 'details' | 'reference'
 
 function ProjectNote({ value, onSave }: { value: string; onSave: (v: string) => void }) {
   const [text, setText] = useState(value)
@@ -81,8 +79,8 @@ function makeGhost(src: string, r: DOMRect, radius: string, position: string) {
   return g
 }
 
-const CARD_THUMB_RADIUS = '5px 5px 0 0'
-const CARD_RADIUS = '6px'
+const CARD_THUMB_RADIUS = '10px'
+const CARD_RADIUS = '10px'
 
 export function Detail({
   entry,
@@ -112,7 +110,17 @@ export function Detail({
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [fileIndex, setFileIndex] = useState(0)
   const file = entry.files[Math.min(fileIndex, entry.files.length - 1)]
-  const install = installCommandFor(entry)
+  const install = installFor(entry)
+  const [tab, setTab] = useState<DetailTab>(() =>
+    entry.files.length ? 'code' : entry.prompts.length ? 'prompts' : 'details',
+  )
+  const tabs: { id: DetailTab; label: string; count?: number }[] = [
+    { id: 'code', label: 'Code', count: entry.files.length || undefined },
+    { id: 'prompts', label: 'Prompts', count: entry.prompts.length || undefined },
+    { id: 'details', label: 'Details' },
+    ...(entry.reference ? [{ id: 'reference' as const, label: 'Reference' }] : []),
+  ]
+  const activeTab = tabs.some((t) => t.id === tab) ? tab : 'details'
   const memberOf = projects.filter((p) => p.items.some((i) => i.entryId === entry.id))
   const notMemberOf = projects.filter((p) => !p.items.some((i) => i.entryId === entry.id))
 
@@ -122,6 +130,8 @@ export function Detail({
   const mw = hasClip && entry.clipW ? entry.clipW : entry.imageW
   const mh = hasClip && entry.clipH ? entry.clipH : entry.imageH
   const ratio = mw / mh
+  // Full page captures are too tall to fit, so they scroll inside the stage instead of shrinking.
+  const tall = !hasClip && mh / mw > MAX_CARD_RATIO
   const domain = domainOf(entry.sourceUrl)
   const title = entry.name || domain
 
@@ -266,6 +276,18 @@ export function Detail({
 
   const fmt = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 
+  const deleteButton = (
+    <button
+      type="button"
+      className={`btn btn-sm btn-danger${confirmDelete ? ' is-armed' : ''}`}
+      onClick={() => (confirmDelete ? runClose(true) : setConfirmDelete(true))}
+      aria-label={confirmDelete ? 'Tap again to delete' : 'Delete'}
+    >
+      <TrashIcon />
+      {confirmDelete ? <span>Tap again to delete</span> : <span className="label-wide">Delete</span>}
+    </button>
+  )
+
   return (
     <div className="detail-layer">
       <div className="scrim" ref={scrimRef} onClick={requestClose} />
@@ -286,23 +308,15 @@ export function Detail({
               <button type="button" className="btn btn-sm" onClick={onEdit} aria-label="Edit">
                 <PencilIcon /> <span className="label-wide">Edit</span>
               </button>
-              <button
-                type="button"
-                className={`btn btn-sm btn-danger${confirmDelete ? ' is-armed' : ''}`}
-                onClick={() => (confirmDelete ? runClose(true) : setConfirmDelete(true))}
-                aria-label={confirmDelete ? 'Tap again to delete' : 'Delete'}
-              >
-                <TrashIcon />
-                {confirmDelete ? <span>Tap again to delete</span> : <span className="label-wide">Delete</span>}
-              </button>
+              {deleteButton}
             </div>
           </div>
 
-          <div className="detail-stage">
+          <div className={`detail-stage${tall ? ' is-tall' : ''}`}>
             <div
               ref={mediaRef}
               className={`detail-media${landed ? ' is-landed' : ''}`}
-              style={{ width: `min(100%, calc(var(--media-max-h) * ${ratio}))`, aspectRatio: `${mw} / ${mh}` }}
+              style={{ ['--ratio' as string]: ratio, aspectRatio: `${mw} / ${mh}` }}
             >
               {hasClip ? (
                 <video
@@ -326,181 +340,219 @@ export function Detail({
             </div>
           </div>
 
-          <div className="detail-body" data-chrome>
-            <h2 className="detail-title">{title}</h2>
-            <a className="source-link" href={entry.sourceUrl} target="_blank" rel="noopener noreferrer">
-              <ExternalIcon />
-              <span className="source-domain">{domain}</span>
-              <span className="source-path">{entry.sourceUrl.replace(/^https?:\/\/(www\.)?[^/]+/, '').replace(/\/$/, '')}</span>
-            </a>
-            {entry.tags.length > 0 && (
-              <div className="detail-tags">
-                {entry.tags.map((t) => (
-                  <button key={t} type="button" className="chip chip-sm" onClick={() => onTag(t)}>
-                    {t}
+          <div className="detail-side" data-chrome>
+            <div className="detail-head">
+              <h2 className="detail-title">{title}</h2>
+              <a className="source-link" href={entry.sourceUrl} target="_blank" rel="noopener noreferrer">
+                <ExternalIcon />
+                <span className="source-domain">{domain}</span>
+                <span className="source-path">
+                  {entry.sourceUrl.replace(/^https?:\/\/(www\.)?[^/]+/, '').replace(/\/$/, '')}
+                </span>
+              </a>
+              <div className="detail-cta">
+                <CopyButton
+                  text=""
+                  getText={() => entryBundle(entry)}
+                  label="Copy for AI"
+                  icon={<SparkleIcon />}
+                  className="btn-accent btn-cta"
+                  onError={onCopyError}
+                />
+                {entry.files.length === 1 && (
+                  <CopyButton text={entry.files[0].content} label="Copy code" className="btn-cta" onError={onCopyError} />
+                )}
+              </div>
+            </div>
+
+            <div className="detail-tabs" role="tablist" aria-label="Sections">
+              {tabs.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  id={`dtab-${t.id}`}
+                  aria-selected={activeTab === t.id}
+                  aria-controls={`dpanel-${t.id}`}
+                  className={`detail-tab${activeTab === t.id ? ' is-on' : ''}`}
+                  onClick={() => setTab(t.id)}
+                >
+                  {t.label}
+                  {t.count !== undefined && <span className="count">{t.count}</span>}
+                </button>
+              ))}
+            </div>
+
+            <div className="detail-body" role="tabpanel" id={`dpanel-${activeTab}`} aria-labelledby={`dtab-${activeTab}`}>
+              {activeTab === 'code' &&
+                (file ? (
+                  <>
+                    {entry.files.length > 1 && (
+                      <div className="file-tabs" role="tablist" aria-label="Files">
+                        {entry.files.map((f, i) => (
+                          <button
+                            key={i}
+                            type="button"
+                            role="tab"
+                            aria-selected={f === file}
+                            className={`file-tab${f === file ? ' is-on' : ''}`}
+                            onClick={() => setFileIndex(i)}
+                          >
+                            {f.name || `File ${i + 1}`}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <CodeBlock
+                      key={fileIndex}
+                      code={file.content}
+                      lang={langForFile(file)}
+                      name={entry.files.length > 1 ? undefined : file.name}
+                      onCopyError={onCopyError}
+                    />
+                    {install && (
+                      <section className="detail-section">
+                        <h3>Install</h3>
+                        <CodeBlock code={install} lang="bash" name="Terminal" copyLabel="Copy" onCopyError={onCopyError} />
+                      </section>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <button type="button" className="empty-slot" onClick={onEdit}>
+                      No code yet. Add files from Edit
+                    </button>
+                    {install && (
+                      <section className="detail-section">
+                        <h3>Install</h3>
+                        <CodeBlock code={install} lang="bash" name="Terminal" copyLabel="Copy" onCopyError={onCopyError} />
+                      </section>
+                    )}
+                  </>
+                ))}
+
+              {activeTab === 'prompts' &&
+                (entry.prompts.length ? (
+                  <ol className="prompt-list-view">
+                    {entry.prompts.map((p, i) => (
+                      <li key={i} className="prompt-card">
+                        <p>{p}</p>
+                        <CopyButton text={p} iconOnly ariaLabel={`Copy prompt ${i + 1}`} onError={onCopyError} />
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <button type="button" className="empty-slot" onClick={onEdit}>
+                    No prompts yet. Add one from Edit
                   </button>
                 ))}
-              </div>
-            )}
 
-            {(entry.type || entry.tech.length > 0 || entry.license !== 'unknown') && (
-              <dl className="detail-facts">
-                {entry.type && (
-                  <div>
-                    <dt>Type</dt>
-                    <dd>{typeLabel(entry.type)}</dd>
-                  </div>
-                )}
-                {entry.tech.length > 0 && (
-                  <div>
-                    <dt>Tech</dt>
-                    <dd>{entry.tech.join(', ')}</dd>
-                  </div>
-                )}
-                {entry.license !== 'unknown' && (
-                  <div>
-                    <dt>License</dt>
-                    <dd>{licenseLabel(entry.license)}</dd>
-                  </div>
-                )}
-              </dl>
-            )}
-
-            <section className="detail-section">
-              <h3>
-                Code {entry.files.length > 1 && <span className="count">{entry.files.length}</span>}
-              </h3>
-              {file ? (
-                <>
-                  {entry.files.length > 1 && (
-                    <div className="file-tabs" role="tablist" aria-label="Files">
-                      {entry.files.map((f, i) => (
-                        <button
-                          key={i}
-                          type="button"
-                          role="tab"
-                          aria-selected={f === file}
-                          className={`file-tab${f === file ? ' is-on' : ''}`}
-                          onClick={() => setFileIndex(i)}
-                        >
-                          {f.name || `File ${i + 1}`}
-                        </button>
-                      ))}
-                    </div>
+              {activeTab === 'reference' && entry.reference && (
+                <div className="ref-blocks">
+                  <p className="detail-note">Rendered HTML and computed CSS copied from the live site. Good for matching the look, not production source.</p>
+                  {entry.reference.html && (
+                    <CodeBlock code={entry.reference.html} lang="xml" name="HTML" onCopyError={onCopyError} />
                   )}
-                  <CodeBlock
-                    key={fileIndex}
-                    code={file.content}
-                    lang={langForFile(file)}
-                    name={entry.files.length > 1 ? undefined : file.name}
-                    onCopyError={onCopyError}
-                  />
-                </>
-              ) : (
-                <button type="button" className="empty-slot" onClick={onEdit}>
-                  No code yet. Add a snippet
-                </button>
+                  {entry.reference.css && (
+                    <CodeBlock code={entry.reference.css} lang="css" name="CSS" onCopyError={onCopyError} />
+                  )}
+                </div>
               )}
-            </section>
 
-            {install && (
-              <section className="detail-section">
-                <h3>Install</h3>
-                <CodeBlock code={install} lang="bash" name="Terminal" copyLabel="Copy" onCopyError={onCopyError} />
-              </section>
-            )}
-
-            <section className="detail-section">
-              <h3>
-                Prompts {entry.prompts.length > 0 && <span className="count">{entry.prompts.length}</span>}
-              </h3>
-              {entry.prompts.length ? (
-                <ol className="prompt-list-view">
-                  {entry.prompts.map((p, i) => (
-                    <li key={i} className="prompt-card">
-                      <p>{p}</p>
-                      <CopyButton text={p} iconOnly ariaLabel={`Copy prompt ${i + 1}`} onError={onCopyError} />
-                    </li>
-                  ))}
-                </ol>
-              ) : (
-                <button type="button" className="empty-slot" onClick={onEdit}>
-                  No prompts yet. Add one
-                </button>
-              )}
-            </section>
-
-            {entry.reference && (
-              <details className="detail-section detail-ref">
-                <summary>
-                  <h3>Reference</h3>
-                  <span className="hint">HTML and CSS copied from the live site</span>
-                </summary>
-                {entry.reference.html && (
-                  <CodeBlock code={entry.reference.html} lang="xml" name="HTML" onCopyError={onCopyError} />
-                )}
-                {entry.reference.css && (
-                  <CodeBlock code={entry.reference.css} lang="css" name="CSS" onCopyError={onCopyError} />
-                )}
-              </details>
-            )}
-
-            <section className="detail-section">
-              <h3>
-                Projects {memberOf.length > 0 && <span className="count">{memberOf.length}</span>}
-              </h3>
-              {memberOf.length > 0 && (
-                <ul className="project-links">
-                  {memberOf.map((p) => (
-                    <li key={p.id} className="project-link">
-                      <div className="project-link-head">
-                        <button type="button" className="project-link-name" onClick={() => onOpenProject(p.id)}>
-                          {p.name || 'Untitled project'}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-icon btn-invisible btn-sm"
-                          aria-label={`Remove from ${p.name || 'project'}`}
-                          onClick={() => onRemoveFromProject(p.id)}
-                        >
-                          <XIcon />
-                        </button>
+              {activeTab === 'details' && (
+                <>
+                  <dl className="detail-facts">
+                    <div>
+                      <dt>Type</dt>
+                      <dd>{entry.type ? typeLabel(entry.type) : <span className="muted">Not set</span>}</dd>
+                    </div>
+                    <div>
+                      <dt>Tech</dt>
+                      <dd>{entry.tech.length ? entry.tech.join(', ') : <span className="muted">Not set</span>}</dd>
+                    </div>
+                    <div>
+                      <dt>License</dt>
+                      <dd>{licenseLabel(entry.license)}</dd>
+                    </div>
+                    {hasClip && (
+                      <div>
+                        <dt>Clip</dt>
+                        <dd>{formatSeconds(entry.clipDuration)}</dd>
                       </div>
-                      <ProjectNote
-                        value={p.items.find((i) => i.entryId === entry.id)?.note ?? ''}
-                        onSave={(note) => onProjectNote(p.id, note)}
-                      />
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <div className="project-add">
-                {notMemberOf.length > 0 && (
-                  <select
-                    className="select select-sm"
-                    aria-label="Add to project"
-                    value=""
-                    onChange={(e) => e.target.value && onAddToProject(e.target.value)}
-                  >
-                    <option value="">Add to project</option>
-                    {notMemberOf.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name || 'Untitled project'}
-                      </option>
-                    ))}
-                  </select>
-                )}
-                <button type="button" className="btn btn-sm" onClick={onNewProject}>
-                  <PlusIcon /> New project
-                </button>
-              </div>
-            </section>
+                    )}
+                  </dl>
 
-            <p className="detail-meta">
-              Added {fmt.format(entry.createdAt)}
-              {entry.updatedAt - entry.createdAt > 60_000 && <> · Edited {fmt.format(entry.updatedAt)}</>}
-              {hasClip && <> · {formatSeconds(entry.clipDuration)} clip</>}
-            </p>
+                  {entry.tags.length > 0 && (
+                    <section className="detail-section">
+                      <h3>Tags</h3>
+                      <div className="detail-tags">
+                        {entry.tags.map((t) => (
+                          <button key={t} type="button" className="chip chip-sm" onClick={() => onTag(t)}>
+                            {t}
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  <section className="detail-section">
+                    <h3>
+                      Projects {memberOf.length > 0 && <span className="count">{memberOf.length}</span>}
+                    </h3>
+                    {memberOf.length > 0 && (
+                      <ul className="project-links">
+                        {memberOf.map((p) => (
+                          <li key={p.id} className="project-link">
+                            <div className="project-link-head">
+                              <button type="button" className="project-link-name" onClick={() => onOpenProject(p.id)}>
+                                {p.name || 'Untitled project'}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-icon btn-invisible btn-sm"
+                                aria-label={`Remove from ${p.name || 'project'}`}
+                                onClick={() => onRemoveFromProject(p.id)}
+                              >
+                                <XIcon />
+                              </button>
+                            </div>
+                            <ProjectNote
+                              value={p.items.find((i) => i.entryId === entry.id)?.note ?? ''}
+                              onSave={(note) => onProjectNote(p.id, note)}
+                            />
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <div className="project-add">
+                      {notMemberOf.length > 0 && (
+                        <select
+                          className="select select-sm"
+                          aria-label="Add to project"
+                          value=""
+                          onChange={(e) => e.target.value && onAddToProject(e.target.value)}
+                        >
+                          <option value="">Add to project</option>
+                          {notMemberOf.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name || 'Untitled project'}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      <button type="button" className="btn btn-sm" onClick={onNewProject}>
+                        <PlusIcon /> New project
+                      </button>
+                    </div>
+                  </section>
+
+                  <p className="detail-meta">
+                    Added {fmt.format(entry.createdAt)}
+                    {entry.updatedAt - entry.createdAt > 60_000 && <> · Edited {fmt.format(entry.updatedAt)}</>}
+                  </p>
+                </>
+              )}
+            </div>
           </div>
         </div>
       </div>

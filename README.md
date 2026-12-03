@@ -21,8 +21,10 @@ npm run build          # static site in dist/, host it anywhere
 - **Projects**: create one with New project, then add components from their detail view. A component can be in several projects and gets a note in each ("used on the pricing page"). Adding a component while a project is open puts it in that project. Deleting a project never deletes its components. A project's Export button saves just that project and its components as a `.modexo` file.
 - **Laptop shortcuts**: paste or drop a screenshot anywhere to start an entry, paste a link to start one with the link filled in, press `/` to search, and Cmd/Ctrl+Enter to save a form.
 - **Clips** must be 20 seconds or shorter. Longer files are rejected with a message; there is no trimming.
-- **Find**: tag chips filter the grid (several chips narrow it further). Search matches name, tags, source domain, type, tech and dependencies.
-- **Detail**: tap a card. Code has a copy button, and so does every prompt. Tap a tag in the detail view to filter by it.
+- **Find**: on a laptop the sidebar lists Type, Tech and Tags filters; on a phone they are behind the Filters button. Picking several types widens the grid, picking several tech or tags narrows it. Search matches name, tags, source domain, type, tech and dependencies. The slider above the grid sets the card size.
+- **Commands**: Cmd/Ctrl+K opens the command palette to jump to a component or project, filter by type, add, sync, export or import.
+- **Detail**: tap a card. On a laptop the screenshot sits on the left and the tabs (code, prompts, details, reference) on the right; on a phone they stack. Copy for AI copies the whole entry as one Markdown document: facts, prompts, install command, code and reference. Very tall full page captures scroll inside the preview.
+- **Look**: dark by default. Menu, then Theme, switches to light or follows the system.
 
 ## Sync
 
@@ -59,11 +61,18 @@ Version 2 adds projects and the multi-file entry fields. Version 1 files still i
 
 | Path | What it does |
 | --- | --- |
-| `src/App.tsx` | State, filtering, paste and drop, export and import |
-| `src/components/Detail.tsx` | Detail view and the card expand animation |
+| `src/App.tsx` | State, filtering, commands, paste and drop, export and import |
+| `src/components/Sidebar.tsx` | Laptop sidebar: library, projects and filter groups |
+| `src/components/FilterGroups.tsx` | Collapsible Type, Tech and Tags filters, shared with the phone sheet |
+| `src/components/TabBar.tsx` | Phone tab bar |
+| `src/components/Masonry.tsx` | Masonry grid laid out from known image sizes |
+| `src/components/Card.tsx` | Grid card with hover clip playback |
+| `src/components/CommandPalette.tsx` | Cmd/Ctrl+K palette |
+| `src/components/Detail.tsx` | Split detail view and the card expand animation |
 | `src/components/EntryForm.tsx` | Add and edit sheet |
-| `src/components/ProjectBar.tsx` | Project chips and the open project's header |
+| `src/components/ProjectHeader.tsx` | The open project's header |
 | `src/components/ProjectForm.tsx` | New and edit project sheet |
+| `src/bundle.ts` | Builds the Copy for AI Markdown for an entry |
 | `src/types.ts` | Entry, project and tombstone shapes |
 | `src/taxonomy.ts` | Component types, licenses and tech suggestions |
 | `src/model.ts` | Upgrades older entries and checks projects read from storage, sync and files |
