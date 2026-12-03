@@ -1,4 +1,5 @@
-import type { Entry } from './types'
+import type { Entry, Project } from './types'
+import { normalizeEntryMeta, normalizeProject } from './model'
 
 /**
  * Library file format (.modexo)
@@ -7,10 +8,12 @@ import type { Entry } from './types'
  *   N bytes   UTF-8 JSON header
  *   ...       concatenated blob data; offsets in the header are relative to this point
  * Blobs are referenced by offset so export and import never load the whole library into memory.
+ *
+ * Version 2 adds projects to the header and the v2 entry fields. Version 1 files still import.
  */
 
 const MAGIC = 'MODEXO'
-const VERSION = 1
+const VERSION = 2
 
 interface BlobRef {
   offset: number
@@ -18,7 +21,7 @@ interface BlobRef {
   type: string
 }
 
-type EntryMeta = Omit<Entry, 'image' | 'thumb' | 'clip'> & {
+type EntryMeta = Omit<Entry, 'image' | 'thumb' | 'clip' | 'syncedAt' | 'imagePath' | 'thumbPath' | 'clipPath'> & {
   image: BlobRef
   thumb: BlobRef
   clip: BlobRef | null
@@ -29,9 +32,16 @@ interface Header {
   version: number
   exportedAt: number
   entries: EntryMeta[]
+  projects?: Omit<Project, 'syncedAt'>[]
 }
 
-export function exportLibrary(entries: Entry[]): Blob {
+export interface Library {
+  entries: Entry[]
+  projects: Project[]
+}
+
+/** Exports the given entries and projects. Project items pointing at entries not included are dropped. */
+export function exportLibrary(entries: Entry[], projects: Project[] = []): Blob {
   const parts: Blob[] = []
   let offset = 0
   const add = (b: Blob): BlobRef => {
@@ -40,13 +50,22 @@ export function exportLibrary(entries: Entry[]): Blob {
     offset += b.size
     return ref
   }
-  const metas: EntryMeta[] = entries.map(({ syncedAt: _s, ...e }) => ({
-    ...e,
-    image: add(e.image),
-    thumb: add(e.thumb),
-    clip: e.clip ? add(e.clip) : null,
-  }))
-  const header: Header = { app: 'modexo', version: VERSION, exportedAt: Date.now(), entries: metas }
+  const metas: EntryMeta[] = entries.map(
+    ({ syncedAt: _s, imagePath: _a, thumbPath: _b, clipPath: _c, ...e }) => ({
+      ...e,
+      image: add(e.image),
+      thumb: add(e.thumb),
+      clip: e.clip ? add(e.clip) : null,
+    }),
+  )
+  const ids = new Set(entries.map((e) => e.id))
+  const header: Header = {
+    app: 'modexo',
+    version: VERSION,
+    exportedAt: Date.now(),
+    entries: metas,
+    projects: projects.map(({ syncedAt: _s, ...p }) => ({ ...p, items: p.items.filter((i) => ids.has(i.entryId)) })),
+  }
   const json = new TextEncoder().encode(JSON.stringify(header))
   const prefix = new Uint8Array(12)
   for (let i = 0; i < MAGIC.length; i++) prefix[i] = MAGIC.charCodeAt(i)
@@ -58,7 +77,7 @@ export function exportLibrary(entries: Entry[]): Blob {
 
 const BAD_FILE = 'This is not a Modexo library file.'
 
-export async function readLibrary(file: Blob): Promise<Entry[]> {
+export async function readLibrary(file: Blob): Promise<Library> {
   if (file.size < 12) throw new Error(BAD_FILE)
   const prefix = new Uint8Array(await file.slice(0, 12).arrayBuffer())
   const magic = String.fromCharCode(...prefix.slice(0, 6))
@@ -79,41 +98,29 @@ export async function readLibrary(file: Blob): Promise<Entry[]> {
     // Copy into a standalone Blob so the stored entry does not depend on the picked file.
     return new Blob([file.slice(base + r.offset, base + r.offset + r.length)], { type: r.type })
   }
-  return header.entries.map((m) => ({
-    id: String(m.id),
-    createdAt: Number(m.createdAt) || Date.now(),
-    updatedAt: Number(m.updatedAt) || Date.now(),
-    name: String(m.name ?? ''),
-    sourceUrl: String(m.sourceUrl ?? ''),
-    tags: Array.isArray(m.tags) ? m.tags.map(String) : [],
-    code: String(m.code ?? ''),
-    codeLang: String(m.codeLang ?? ''),
-    prompts: Array.isArray(m.prompts) ? m.prompts.map(String) : [],
+  const entries: Entry[] = header.entries.map((m) => ({
+    ...normalizeEntryMeta(m as unknown as Record<string, unknown>),
     image: blob(m.image),
-    imageW: Number(m.imageW) || 1,
-    imageH: Number(m.imageH) || 1,
     thumb: blob(m.thumb),
     clip: m.clip ? blob(m.clip) : null,
-    clipW: Number(m.clipW) || 0,
-    clipH: Number(m.clipH) || 0,
-    clipDuration: Number(m.clipDuration) || 0,
-    imagePath: typeof m.imagePath === 'string' ? m.imagePath : '',
-    thumbPath: typeof m.thumbPath === 'string' ? m.thumbPath : '',
-    clipPath: typeof m.clipPath === 'string' ? m.clipPath : '',
   }))
+  const projects = Array.isArray(header.projects)
+    ? header.projects.map((p) => normalizeProject(p as unknown as Record<string, unknown>)).filter((p) => p.id)
+    : []
+  return { entries: entries.filter((e) => e.id), projects }
 }
 
-export interface MergeResult {
-  toWrite: Entry[]
+export interface MergeResult<T> {
+  toWrite: T[]
   added: number
   updated: number
   skipped: number
 }
 
 /** Newer edits win, matched by id. Nothing local is ever deleted by an import. */
-export function merge(local: Entry[], incoming: Entry[]): MergeResult {
+export function merge<T extends { id: string; updatedAt: number }>(local: T[], incoming: T[]): MergeResult<T> {
   const byId = new Map(local.map((e) => [e.id, e]))
-  const toWrite: Entry[] = []
+  const toWrite: T[] = []
   let added = 0
   let updated = 0
   let skipped = 0

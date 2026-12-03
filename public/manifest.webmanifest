@@ -1,10 +1,10 @@
 {
   "name": "Modexo",
   "short_name": "Modexo",
-  "description": "A personal library of UI components found online.",
+  "description": "A library for UI components you find online, with their code and the prompts that recreate them.",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#0d1117",
-  "theme_color": "#0d1117",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
   "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }]
 }

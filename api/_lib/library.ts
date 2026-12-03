@@ -17,8 +17,13 @@ export interface RemoteEntry {
   name: string
   sourceUrl: string
   tags: string[]
-  code: string
-  codeLang: string
+  files: { name: string; lang: string; content: string }[]
+  dependencies: string[]
+  installCommand: string
+  license: string
+  type: string
+  tech: string[]
+  reference: { html: string; css: string } | null
   prompts: string[]
   imageW: number
   imageH: number
@@ -33,6 +38,18 @@ export interface RemoteEntry {
   clipType: string
 }
 
+export interface RemoteProject {
+  id: string
+  createdAt: number
+  updatedAt: number
+  name: string
+  link: string
+  notes: string
+  items: { entryId: string; note: string; addedAt: number }[]
+}
+
+type Kind = 'entries' | 'projects'
+
 interface Version {
   id: string
   updatedAt: number
@@ -42,7 +59,7 @@ interface Version {
 
 const ID = /^[A-Za-z0-9_-]{6,80}$/
 const MEDIA = /^media\/[A-Za-z0-9._/-]{1,200}$/
-const VERSION = /^entries\/([A-Za-z0-9_-]+)\/(\d+)-([de])\.json$/
+const VERSION = /^(?:entries|projects)\/([A-Za-z0-9_-]+)\/(\d+)-([de])\.json$/
 
 const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(data), {
@@ -61,7 +78,7 @@ function latestOf(versions: Version[]) {
   return versions.reduce<Version | null>((a, v) => (!a || v.updatedAt > a.updatedAt ? v : a), null)
 }
 
-async function latestById(store: Store, prefix = 'entries/') {
+async function latestById(store: Store, prefix: string) {
   const byId = new Map<string, Version[]>()
   for (const p of await store.list(prefix)) {
     const v = parseVersion(p)
@@ -76,6 +93,30 @@ async function latestById(store: Store, prefix = 'entries/') {
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '')
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)
 const media = (v: unknown) => (typeof v === 'string' && MEDIA.test(v) ? v : '')
+const strList = (v: unknown, count: number, max: number) =>
+  Array.isArray(v) ? v.slice(0, count).map((t) => str(t, max)).filter(Boolean) : []
+const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : null)
+
+function sanitizeFiles(raw: Record<string, unknown>) {
+  if (Array.isArray(raw.files)) {
+    return raw.files
+      .slice(0, 50)
+      .map(obj)
+      .filter((f): f is Record<string, unknown> => !!f)
+      .map((f) => ({ name: str(f.name, 200), lang: str(f.lang, 40), content: str(f.content, 500_000) }))
+  }
+  // A client from before multi-file entries sends a single snippet.
+  const code = str(raw.code, 500_000)
+  return code ? [{ name: '', lang: str(raw.codeLang, 40), content: code }] : []
+}
+
+function sanitizeReference(v: unknown) {
+  const r = obj(v)
+  if (!r) return null
+  const html = str(r.html, 1_000_000)
+  const css = str(r.css, 1_000_000)
+  return html || css ? { html, css } : null
+}
 
 function sanitize(raw: Record<string, unknown>): RemoteEntry | null {
   const id = str(raw.id, 80)
@@ -90,10 +131,15 @@ function sanitize(raw: Record<string, unknown>): RemoteEntry | null {
     updatedAt,
     name: str(raw.name, 500),
     sourceUrl: str(raw.sourceUrl, 4000),
-    tags: Array.isArray(raw.tags) ? raw.tags.slice(0, 100).map((t) => str(t, 100)).filter(Boolean) : [],
-    code: str(raw.code, 500_000),
-    codeLang: str(raw.codeLang, 40),
-    prompts: Array.isArray(raw.prompts) ? raw.prompts.slice(0, 100).map((p) => str(p, 50_000)).filter(Boolean) : [],
+    tags: strList(raw.tags, 100, 100),
+    files: sanitizeFiles(raw),
+    dependencies: strList(raw.dependencies, 100, 200),
+    installCommand: str(raw.installCommand, 2000),
+    license: str(raw.license, 20),
+    type: str(raw.type, 40),
+    tech: strList(raw.tech, 50, 60),
+    reference: sanitizeReference(raw.reference),
+    prompts: strList(raw.prompts, 100, 50_000),
     imageW: num(raw.imageW),
     imageH: num(raw.imageH),
     clipW: num(raw.clipW),
@@ -108,24 +154,48 @@ function sanitize(raw: Record<string, unknown>): RemoteEntry | null {
   }
 }
 
+function sanitizeProject(raw: Record<string, unknown>): RemoteProject | null {
+  const id = str(raw.id, 80)
+  const updatedAt = num(raw.updatedAt)
+  if (!ID.test(id) || !updatedAt) return null
+  const seen = new Set<string>()
+  const items: RemoteProject['items'] = []
+  for (const it of Array.isArray(raw.items) ? raw.items.slice(0, 5000) : []) {
+    const r = obj(it)
+    const entryId = r ? str(r.entryId, 80) : ''
+    if (!r || !ID.test(entryId) || seen.has(entryId)) continue
+    seen.add(entryId)
+    items.push({ entryId, note: str(r.note, 5000), addedAt: num(r.addedAt) })
+  }
+  return {
+    id,
+    createdAt: num(raw.createdAt) || updatedAt,
+    updatedAt,
+    name: str(raw.name, 500),
+    link: str(raw.link, 4000),
+    notes: str(raw.notes, 50_000),
+    items,
+  }
+}
+
 const mediaOf = (e: RemoteEntry) => [e.imagePath, e.thumbPath, e.clipPath].filter(Boolean)
 
-async function write(store: Store, id: string, updatedAt: number, entry: RemoteEntry | null) {
-  const versions = (await latestById(store, `entries/${id}/`)).get(id) ?? []
+async function write(store: Store, kind: Kind, id: string, updatedAt: number, record: RemoteEntry | RemoteProject | null) {
+  const versions = (await latestById(store, `${kind}/${id}/`)).get(id) ?? []
   const latest = latestOf(versions)
   if (latest && latest.updatedAt > updatedAt) {
     return json({ error: 'A newer version exists', updatedAt: latest.updatedAt }, 409)
   }
-  const path = `entries/${id}/${updatedAt}-${entry ? 'e' : 'd'}.json`
-  await store.writeText(path, JSON.stringify(entry ?? { id, updatedAt, deleted: true }))
+  const path = `${kind}/${id}/${updatedAt}-${record ? 'e' : 'd'}.json`
+  await store.writeText(path, JSON.stringify(record ?? { id, updatedAt, deleted: true }))
 
   // Clean up: media the previous version used that this one no longer does, and old versions.
   const stale: string[] = versions.filter((v) => v.path !== path).map((v) => v.path)
-  if (latest && !latest.deleted && latest.path !== path) {
+  if (kind === 'entries' && latest && !latest.deleted && latest.path !== path) {
     try {
       const prev = JSON.parse((await store.readText(latest.path)) ?? 'null') as RemoteEntry | null
       if (prev) {
-        const keep = new Set(entry ? mediaOf(entry) : [])
+        const keep = new Set(record ? mediaOf(record as RemoteEntry) : [])
         stale.push(...mediaOf(prev).filter((p) => !keep.has(p)))
       }
     } catch {
@@ -157,12 +227,13 @@ export async function handleLibrary(req: Request, store: Store): Promise<Respons
   if (!isAuthed(req)) return json({ error: 'Sign in to sync.' }, 401)
 
   if (req.method === 'GET') {
-    const byId = await latestById(store)
-    const entries = Array.from(byId.values(), (vs) => {
-      const v = latestOf(vs)!
-      return { id: v.id, updatedAt: v.updatedAt, deleted: v.deleted }
-    })
-    return json({ entries })
+    const index = async (kind: Kind) =>
+      Array.from((await latestById(store, `${kind}/`)).values(), (vs) => {
+        const v = latestOf(vs)!
+        return { id: v.id, updatedAt: v.updatedAt, deleted: v.deleted }
+      })
+    const [entries, projects] = await Promise.all([index('entries'), index('projects')])
+    return json({ entries, projects })
   }
 
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
@@ -174,7 +245,7 @@ export async function handleLibrary(req: Request, store: Store): Promise<Respons
     if (ids.length > 50) return json({ error: 'Too many ids' }, 400)
     const out: (RemoteEntry & { urls: Record<string, string> })[] = []
     const found: RemoteEntry[] = []
-    const byId = await latestById(store)
+    const byId = await latestById(store, 'entries/')
     await Promise.all(
       ids.map(async (id) => {
         const latest = latestOf(byId.get(id) ?? [])
@@ -191,14 +262,36 @@ export async function handleLibrary(req: Request, store: Store): Promise<Respons
   if (body.op === 'put') {
     const entry = sanitize((body.entry ?? {}) as Record<string, unknown>)
     if (!entry) return json({ error: 'Invalid entry' }, 400)
-    return write(store, entry.id, entry.updatedAt, entry)
+    return write(store, 'entries', entry.id, entry.updatedAt, entry)
   }
 
-  if (body.op === 'delete') {
+  if (body.op === 'read-projects') {
+    const ids = (Array.isArray(body.ids) ? body.ids : []).filter((i): i is string => typeof i === 'string' && ID.test(i))
+    if (ids.length > 100) return json({ error: 'Too many ids' }, 400)
+    const byId = await latestById(store, 'projects/')
+    const found: RemoteProject[] = []
+    await Promise.all(
+      ids.map(async (id) => {
+        const latest = latestOf(byId.get(id) ?? [])
+        if (!latest || latest.deleted) return
+        const text = await store.readText(latest.path)
+        if (text) found.push(JSON.parse(text) as RemoteProject)
+      }),
+    )
+    return json({ projects: found })
+  }
+
+  if (body.op === 'put-project') {
+    const project = sanitizeProject((body.project ?? {}) as Record<string, unknown>)
+    if (!project) return json({ error: 'Invalid project' }, 400)
+    return write(store, 'projects', project.id, project.updatedAt, project)
+  }
+
+  if (body.op === 'delete' || body.op === 'delete-project') {
     const id = str(body.id, 80)
     const updatedAt = num(body.updatedAt)
     if (!ID.test(id) || !updatedAt) return json({ error: 'Invalid delete' }, 400)
-    return write(store, id, updatedAt, null)
+    return write(store, body.op === 'delete' ? 'entries' : 'projects', id, updatedAt, null)
   }
 
   return json({ error: 'Unknown operation' }, 400)

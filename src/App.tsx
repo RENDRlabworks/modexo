@@ -1,65 +1,130 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Entry } from './types'
+import type { Entry, Project } from './types'
 import * as db from './db'
 import { downloadBlob, exportLibrary, merge, readLibrary } from './archive'
-import { domainOf, normalizeUrl } from './media'
+import { cardRatio, domainOf, normalizeUrl } from './media'
 import { Card } from './components/Card'
 import { Detail } from './components/Detail'
 import { EntryForm } from './components/EntryForm'
-import { FilterBar } from './components/FilterBar'
+import { ProjectForm } from './components/ProjectForm'
+import { COMPONENT_TYPES, typeLabel } from './taxonomy'
 import { Menu, type Theme } from './components/Menu'
 import { Toasts, type ToastMsg } from './components/Toast'
 import { SyncButton } from './components/SyncButton'
 import { SignIn } from './components/SignIn'
+import { Brand, ProjectList, Sidebar } from './components/Sidebar'
+import { FilterGroups, NO_FILTERS, filterCount, type Facet, type FilterGroup, type Filters } from './components/FilterGroups'
+import { Masonry } from './components/Masonry'
+import { ProjectHeader } from './components/ProjectHeader'
+import { TabBar } from './components/TabBar'
+import { CommandPalette, type Command } from './components/CommandPalette'
+import { Sheet } from './components/Sheet'
 import { createSync, type SyncStatus } from './sync'
-import { ImageIcon, PlusIcon, SearchIcon, XIcon } from './components/Icons'
+import {
+  ContrastIcon,
+  DownloadIcon,
+  FolderIcon,
+  GridIcon,
+  ImageIcon,
+  PlusIcon,
+  SearchIcon,
+  SlidersIcon,
+  SyncIcon,
+  UploadIcon,
+  XIcon,
+} from './components/Icons'
 
-type SheetState = { mode: 'add'; image?: Blob; url?: string } | { mode: 'edit'; id: string } | { mode: 'signin' } | null
+type SheetState =
+  | { mode: 'add'; image?: Blob; url?: string }
+  | { mode: 'edit'; id: string }
+  | { mode: 'signin' }
+  /** New project when id is missing. addEntryId puts that entry in the new project. */
+  | { mode: 'project'; id?: string; addEntryId?: string }
+  /** Phone only: project picker and filters. */
+  | { mode: 'projects' }
+  | { mode: 'filters' }
+  | null
 
 const THEME_KEY = 'modexo:theme'
-const THEME_COLORS = { light: '#ffffff', dark: '#0d1117' }
+const THEME_COLORS = { light: '#fafafa', dark: '#09090b' }
+const SIZE_KEY = 'modexo:cardSize'
+/** Card column widths for the size slider, in CSS pixels. */
+const SIZE_MIN = 180
+const SIZE_MAX = 440
+const GRID_GAP = 16
+/** Caption height under each card image, used to balance masonry columns. */
+const CAPTION_H = 46
 
+/** Dark is the default; light and system are opt in. Stored as 'dark' | 'light' | 'system'. */
 function readTheme(): Theme {
   try {
     const t = localStorage.getItem(THEME_KEY)
-    if (t === 'light' || t === 'dark') return t
+    if (t === 'light' || t === 'system') return t
   } catch {
     /* storage blocked */
   }
-  return 'system'
+  return 'dark'
 }
 
 function applyTheme(t: Theme) {
-  const root = document.documentElement
-  if (t === 'system') delete root.dataset.theme
-  else root.dataset.theme = t
+  document.documentElement.dataset.theme = t
   document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]').forEach((m) => {
-    const scheme = m.media.includes('dark') ? 'dark' : 'light'
+    const scheme = m.media.includes('light') ? 'light' : 'dark'
     m.content = THEME_COLORS[t === 'system' ? scheme : t]
   })
   try {
-    if (t === 'system') localStorage.removeItem(THEME_KEY)
+    if (t === 'dark') localStorage.removeItem(THEME_KEY)
     else localStorage.setItem(THEME_KEY, t)
   } catch {
     /* storage blocked */
   }
 }
 
+function readSize(): number {
+  try {
+    const n = Number(localStorage.getItem(SIZE_KEY))
+    if (n >= SIZE_MIN && n <= SIZE_MAX) return n
+  } catch {
+    /* storage blocked */
+  }
+  return 260
+}
+
+const ratioOf = (e: Entry) => cardRatio(e.imageW, e.imageH)
+
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
+
 function matches(e: Entry, tokens: string[]) {
   if (!tokens.length) return true
-  const hay = `${e.name} ${e.tags.join(' ')} ${domainOf(e.sourceUrl)}`.toLowerCase()
+  const hay = [e.name, ...e.tags, domainOf(e.sourceUrl), typeLabel(e.type), ...e.tech, ...e.dependencies]
+    .join(' ')
+    .toLowerCase()
   return tokens.every((t) => hay.includes(t))
 }
 
 const byNewest = (a: Entry, b: Entry) => b.createdAt - a.createdAt
+const byName = (a: Project, b: Project) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+
+const slug = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 40) || 'project'
 
 const isTyping = (el: EventTarget | null) =>
   el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))
 
 export default function App() {
   const [entries, setEntries] = useState<Entry[] | null>(null)
+  const [projects, setProjects] = useState<Project[]>([])
+  const [activeProject, setActiveProject] = useState<string | null>(null)
   const [query, setQuery] = useState('')
-  const [activeTags, setActiveTags] = useState<string[]>([])
+  const [filters, setFilters] = useState<Filters>(NO_FILTERS)
+  const [cardSize, setCardSize] = useState(readSize)
+  const [palette, setPalette] = useState(false)
+  const [searchFocused, setSearchFocused] = useState(false)
+  const importRef = useRef<HTMLInputElement>(null)
   const [sheet, setSheet] = useState<SheetState>(null)
   const [detailId, setDetailId] = useState<string | null>(null)
   const [closeSignal, setCloseSignal] = useState(0)
@@ -69,8 +134,9 @@ export default function App() {
   const [dragging, setDragging] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
   const pendingTag = useRef<string | null>(null)
-  const state = useRef({ detailId, sheet, entries })
-  state.current = { detailId, sheet, entries }
+  const pendingProject = useRef<string | null>(null)
+  const state = useRef({ detailId, sheet, entries, projects, palette })
+  state.current = { detailId, sheet, entries, projects, palette }
 
   // Sync reads the live list and writes through apply, which keeps IndexedDB and state in step.
   const [sync] = useState(() =>
@@ -86,6 +152,17 @@ export default function App() {
         state.current.entries = next
         setEntries(next)
       },
+      getProjects: () => state.current.projects,
+      applyProjects: async (upserts, removed) => {
+        if (upserts.length) await db.putProjects(upserts)
+        if (removed.length) await db.removeProjects(removed)
+        const map = new Map(state.current.projects.map((p) => [p.id, p]))
+        for (const id of removed) map.delete(id)
+        for (const p of upserts) map.set(p.id, p)
+        const next = Array.from(map.values()).sort(byName)
+        state.current.projects = next
+        setProjects(next)
+      },
     }),
   )
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(sync.status)
@@ -98,8 +175,13 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    db.getAll()
-      .then(setEntries)
+    Promise.all([db.getAll(), db.getProjects()])
+      .then(([e, p]) => {
+        // Projects first, so sync never sees entries without their projects.
+        state.current.projects = p.sort(byName)
+        setProjects(state.current.projects)
+        setEntries(e)
+      })
       .catch(() => {
         setEntries([])
         toast('Storage is not available in this browser window, so entries will not be kept.', 'error')
@@ -127,23 +209,86 @@ export default function App() {
   }, [loaded, sync])
 
   useEffect(() => {
-    document.documentElement.classList.toggle('is-locked', !!(detailId || sheet))
-  }, [detailId, sheet])
-
-  // Tags with counts, most used first.
-  const tagCounts = useMemo(() => {
-    const m = new Map<string, number>()
-    for (const e of entries ?? []) for (const t of e.tags) m.set(t, (m.get(t) ?? 0) + 1)
-    return Array.from(m, ([tag, count]) => ({ tag, count })).sort(
-      (a, b) => b.count - a.count || a.tag.localeCompare(b.tag),
-    )
-  }, [entries])
-  const allTags = useMemo(() => tagCounts.map((t) => t.tag), [tagCounts])
+    document.documentElement.classList.toggle('is-locked', !!(detailId || sheet || palette))
+  }, [detailId, sheet, palette])
 
   useEffect(() => {
-    // Drop filters for tags that no longer exist.
-    setActiveTags((a) => (a.every((t) => allTags.includes(t)) ? a : a.filter((t) => allTags.includes(t))))
-  }, [allTags])
+    try {
+      localStorage.setItem(SIZE_KEY, String(cardSize))
+    } catch {
+      /* storage blocked */
+    }
+  }, [cardSize])
+
+  const allTags = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const e of entries ?? []) for (const t of e.tags) m.set(t, (m.get(t) ?? 0) + 1)
+    return Array.from(m.keys()).sort((a, b) => m.get(b)! - m.get(a)! || a.localeCompare(b))
+  }, [entries])
+  const allTech = useMemo(() => Array.from(new Set((entries ?? []).flatMap((e) => e.tech))).sort(), [entries])
+
+  const projectCounts = useMemo(() => {
+    const ids = new Set((entries ?? []).map((e) => e.id))
+    return new Map(projects.map((p) => [p.id, p.items.filter((i) => ids.has(i.entryId)).length]))
+  }, [entries, projects])
+  const project = activeProject ? projects.find((p) => p.id === activeProject) : undefined
+
+  useEffect(() => {
+    // Leave a project view whose project was deleted, here or on another device.
+    if (activeProject && !projects.some((p) => p.id === activeProject)) setActiveProject(null)
+  }, [activeProject, projects])
+
+  // Entries in view before filters and search: the whole library, or the open project.
+  const scope = useMemo(() => {
+    const list = entries ?? []
+    if (!project) return list
+    // Inside a project, show its components, most recently added first.
+    const added = new Map(project.items.map((i) => [i.entryId, i.addedAt]))
+    return list.filter((e) => added.has(e.id)).sort((a, b) => added.get(b.id)! - added.get(a.id)!)
+  }, [entries, project])
+
+  // Filter options with counts, taken from what is in view, most used first.
+  const facets = useMemo<Record<FilterGroup, Facet[]>>(() => {
+    const count = (values: (e: Entry) => string[]) => {
+      const m = new Map<string, number>()
+      for (const e of scope) for (const v of values(e)) m.set(v, (m.get(v) ?? 0) + 1)
+      return m
+    }
+    const byCount = (m: Map<string, number>, label: (id: string) => string) =>
+      Array.from(m, ([id, n]) => ({ id, label: label(id), count: n })).sort(
+        (a, b) => b.count - a.count || a.label.localeCompare(b.label),
+      )
+    const types = count((e) => (e.type ? [e.type] : []))
+    return {
+      // Types keep the fixed list's order so the group reads the same every time.
+      types: COMPONENT_TYPES.filter((t) => types.has(t.id)).map((t) => ({
+        id: t.id,
+        label: t.label,
+        count: types.get(t.id)!,
+      })),
+      tech: byCount(
+        count((e) => e.tech),
+        (id) => id,
+      ),
+      tags: byCount(
+        count((e) => e.tags),
+        (id) => id,
+      ),
+    }
+  }, [scope])
+
+  useEffect(() => {
+    // Drop filters that no longer match anything in view.
+    setFilters((f) => {
+      const keep = (g: FilterGroup) => f[g].filter((id) => facets[g].some((x) => x.id === id))
+      const next = { types: keep('types'), tech: keep('tech'), tags: keep('tags') }
+      return filterCount(next) === filterCount(f) ? f : next
+    })
+  }, [facets])
+
+  const toggleFilter = useCallback((g: FilterGroup, id: string) => {
+    setFilters((f) => ({ ...f, [g]: f[g].includes(id) ? f[g].filter((x) => x !== id) : [...f[g], id] }))
+  }, [])
 
   const tokens = useMemo(
     () =>
@@ -154,11 +299,68 @@ export default function App() {
         .filter(Boolean),
     [query],
   )
-  const visible = useMemo(
-    () => (entries ?? []).filter((e) => activeTags.every((t) => e.tags.includes(t)) && matches(e, tokens)),
-    [entries, activeTags, tokens],
+  // Types match any selected (an entry has one type); tech and tags must all match.
+  const passes = useCallback(
+    (e: Entry) =>
+      (!filters.types.length || filters.types.includes(e.type)) &&
+      filters.tech.every((t) => e.tech.includes(t)) &&
+      filters.tags.every((t) => e.tags.includes(t)) &&
+      matches(e, tokens),
+    [filters, tokens],
   )
-  const filtering = tokens.length > 0 || activeTags.length > 0
+  const visible = useMemo(() => scope.filter(passes), [scope, passes])
+  const activeFilters = filterCount(filters)
+  const filtering = tokens.length > 0 || activeFilters > 0
+  const scopeCount = scope.length
+  const clearFilters = useCallback(() => {
+    setFilters(NO_FILTERS)
+    setQuery('')
+  }, [])
+  const goHome = useCallback(() => {
+    setActiveProject(null)
+    setFilters(NO_FILTERS)
+    setQuery('')
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }, [])
+  const openProject = useCallback((id: string | null) => {
+    setActiveProject(id)
+    window.scrollTo({ top: 0 })
+  }, [])
+
+  /** Writes projects to IndexedDB and state, and asks sync to push them. */
+  const writeProjects = useCallback(
+    async (changed: Project[]) => {
+      if (!changed.length) return
+      await db.putProjects(changed)
+      const map = new Map(state.current.projects.map((p) => [p.id, p]))
+      for (const p of changed) map.set(p.id, p)
+      const next = Array.from(map.values()).sort(byName)
+      state.current.projects = next
+      setProjects(next)
+      sync.request()
+    },
+    [sync],
+  )
+
+  /** Applies an edit to one project and stamps it as changed now. */
+  const editProject = useCallback(
+    async (id: string, fn: (p: Project) => Project) => {
+      const cur = state.current.projects.find((p) => p.id === id)
+      if (!cur) return
+      await writeProjects([{ ...fn(cur), updatedAt: Date.now() }])
+    },
+    [writeProjects],
+  )
+
+  const addToProject = useCallback(
+    (projectId: string, entryId: string) =>
+      editProject(projectId, (p) =>
+        p.items.some((i) => i.entryId === entryId)
+          ? p
+          : { ...p, items: [...p.items, { entryId, note: '', addedAt: Date.now() }] },
+      ),
+    [editProject],
+  )
 
   const openAdd = useCallback((init?: { image?: Blob; url?: string }) => {
     if (state.current.sheet) return
@@ -190,23 +392,36 @@ export default function App() {
       setDetailId(null)
       if (history.state?.modexo === 'detail') history.back()
       if (pendingTag.current) {
-        setActiveTags([pendingTag.current])
+        setFilters({ ...NO_FILTERS, tags: [pendingTag.current] })
         setQuery('')
         pendingTag.current = null
+        window.scrollTo({ top: 0 })
+      }
+      if (pendingProject.current) {
+        setActiveProject(pendingProject.current)
+        setFilters(NO_FILTERS)
+        setQuery('')
+        pendingProject.current = null
         window.scrollTo({ top: 0 })
       }
       if (deleted && id) {
         db.removeMany([id])
           .then(() => db.putTombstones([{ id, updatedAt: Date.now(), synced: false }]))
-          .then(() => {
+          .then(async () => {
             setEntries((list) => (list ?? []).filter((e) => e.id !== id))
+            const now = Date.now()
+            await writeProjects(
+              state.current.projects
+                .filter((p) => p.items.some((i) => i.entryId === id))
+                .map((p) => ({ ...p, items: p.items.filter((i) => i.entryId !== id), updatedAt: now })),
+            )
             toast('Entry deleted')
             sync.request()
           })
           .catch(() => toast('Could not delete this entry.', 'error'))
       }
     },
-    [toast, sync],
+    [toast, sync, writeProjects],
   )
 
   const saveEntry = useCallback(
@@ -227,47 +442,102 @@ export default function App() {
         const cur = list ?? []
         return cur.some((e) => e.id === entry.id) ? cur.map((e) => (e.id === entry.id ? entry : e)) : [entry, ...cur]
       })
+      // Adding while looking at a project puts the new component in that project too.
+      const into = added && project ? project : undefined
+      if (into) await addToProject(into.id, entry.id)
       if (added) {
-        const shown = activeTags.every((t) => entry.tags.includes(t)) && matches(entry, tokens)
-        if (!shown) {
-          setActiveTags([])
+        if (!passes(entry)) {
+          setFilters(NO_FILTERS)
           setQuery('')
         }
         setFreshId(entry.id)
         setTimeout(() => setFreshId((f) => (f === entry.id ? null : f)), 1400)
         window.scrollTo({ top: 0, behavior: 'smooth' })
       }
-      toast(added ? 'Added to library' : 'Changes saved')
+      toast(into ? `Added to library and ${into.name}` : added ? 'Added to library' : 'Changes saved')
       sync.request()
     },
-    [activeTags, tokens, toast, sync],
+    [passes, toast, sync, project, addToProject],
   )
 
-  const doExport = useCallback(async () => {
-    if (!entries?.length) return
-    const blob = exportLibrary(entries)
-    const date = new Date().toISOString().slice(0, 10)
-    const name = `modexo-${date}.modexo`
-    const file = new File([blob], name, { type: 'application/octet-stream' })
-    const coarse = matchMedia('(pointer: coarse)').matches
-    if (coarse && navigator.canShare?.({ files: [file] })) {
-      try {
-        await navigator.share({ files: [file], title: 'Modexo library' })
+  const saveProject = useCallback(
+    async (fields: Pick<Project, 'name' | 'link' | 'notes'>) => {
+      const s = state.current.sheet
+      if (s?.mode !== 'project') return
+      if (s.id) {
+        await editProject(s.id, (p) => ({ ...p, ...fields }))
+        toast('Project saved')
         return
-      } catch (err) {
-        if ((err as Error).name === 'AbortError') return
       }
-    }
-    downloadBlob(file, name)
-    toast(`Exported ${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}`)
-  }, [entries, toast])
+      const now = Date.now()
+      const created: Project = {
+        id: db.newId(),
+        createdAt: now,
+        updatedAt: now,
+        ...fields,
+        items: s.addEntryId ? [{ entryId: s.addEntryId, note: '', addedAt: now }] : [],
+      }
+      await writeProjects([created])
+      db.requestPersistence()
+      if (!s.addEntryId) {
+        setActiveProject(created.id)
+        setFilters(NO_FILTERS)
+        setQuery('')
+      }
+      toast(s.addEntryId ? `Added to ${created.name}` : 'Project created')
+    },
+    [editProject, writeProjects, toast],
+  )
+
+  const deleteProject = useCallback(
+    async (id: string) => {
+      const now = Date.now()
+      await db.removeProjects([id])
+      await db.putTombstones([{ id, updatedAt: now, synced: false, kind: 'project' }])
+      const next = state.current.projects.filter((p) => p.id !== id)
+      state.current.projects = next
+      setProjects(next)
+      if (activeProject === id) setActiveProject(null)
+      toast('Project deleted. Its components are still in your library.')
+      sync.request()
+    },
+    [activeProject, toast, sync],
+  )
+
+  /** Exports the whole library, or one project with only its components. */
+  const doExport = useCallback(
+    async (projectId?: string) => {
+      const only = projectId ? projects.find((p) => p.id === projectId) : undefined
+      const ids = only ? new Set(only.items.map((i) => i.entryId)) : null
+      const list = ids ? (entries ?? []).filter((e) => ids.has(e.id)) : (entries ?? [])
+      if (!list.length) return
+      const blob = exportLibrary(list, only ? [only] : projects)
+      const date = new Date().toISOString().slice(0, 10)
+      const name = only ? `modexo-${slug(only.name)}-${date}.modexo` : `modexo-${date}.modexo`
+      const file = new File([blob], name, { type: 'application/octet-stream' })
+      const coarse = matchMedia('(pointer: coarse)').matches
+      if (coarse && navigator.canShare?.({ files: [file] })) {
+        try {
+          await navigator.share({ files: [file], title: only ? `Modexo project: ${only.name}` : 'Modexo library' })
+          return
+        } catch (err) {
+          if ((err as Error).name === 'AbortError') return
+        }
+      }
+      downloadBlob(file, name)
+      toast(`Exported ${list.length} ${list.length === 1 ? 'entry' : 'entries'}`)
+    },
+    [entries, projects, toast],
+  )
 
   const doImport = useCallback(
     async (file: File) => {
       try {
         const incoming = await readLibrary(file)
-        const result = merge(entries ?? [], incoming)
+        const result = merge(entries ?? [], incoming.entries)
+        const projResult = merge(state.current.projects, incoming.projects)
         if (result.toWrite.length) await db.putMany(result.toWrite)
+        await writeProjects(projResult.toWrite)
         setEntries(await db.getAll())
         db.requestPersistence()
         if (result.toWrite.length) sync.request()
@@ -275,13 +545,14 @@ export default function App() {
           result.added && `${result.added} new`,
           result.updated && `${result.updated} updated`,
           result.skipped && `${result.skipped} already up to date`,
+          projResult.added && `${projResult.added} ${projResult.added === 1 ? 'project' : 'projects'}`,
         ].filter(Boolean)
         toast(parts.length ? `Imported: ${parts.join(', ')}` : 'That library file is empty.')
       } catch (err) {
         toast((err as Error).message || 'Import failed.', 'error')
       }
     },
-    [entries, toast, sync],
+    [entries, toast, sync, writeProjects],
   )
 
   const onSyncButton = useCallback(() => {
@@ -294,7 +565,7 @@ export default function App() {
   // Paste an image or a link anywhere to start a new entry.
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
-      if (state.current.sheet || state.current.detailId || isTyping(e.target)) return
+      if (state.current.sheet || state.current.detailId || state.current.palette || isTyping(e.target)) return
       const data = e.clipboardData
       if (!data) return
       const img = Array.from(data.files).find((f) => f.type.startsWith('image/'))
@@ -310,7 +581,14 @@ export default function App() {
       }
     }
     const onKey = (e: KeyboardEvent) => {
-      if (state.current.sheet || state.current.detailId || isTyping(e.target)) return
+      if (e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
+        // The command menu opens from anywhere except over a form.
+        if (state.current.sheet) return
+        e.preventDefault()
+        setPalette((p) => !p)
+        return
+      }
+      if (state.current.sheet || state.current.detailId || state.current.palette || isTyping(e.target)) return
       if (e.key === '/' && !e.metaKey && !e.ctrlKey) {
         e.preventDefault()
         searchRef.current?.focus()
@@ -363,134 +641,380 @@ export default function App() {
 
   const detailEntry = detailId ? entries?.find((e) => e.id === detailId) : undefined
   const editEntry = sheet?.mode === 'edit' ? entries?.find((e) => e.id === sheet.id) : undefined
+  const editProjectTarget = sheet?.mode === 'project' && sheet.id ? projects.find((p) => p.id === sheet.id) : undefined
   const copyError = useCallback(() => toast('Copy failed. Select the text and copy it by hand.', 'error'), [toast])
+
+  const signedIn = ['synced', 'syncing', 'offline', 'error'].includes(syncStatus.state)
+  const tab = sheet?.mode === 'projects' ? 'projects' : searchFocused ? 'search' : 'library'
+
+  const commands = useMemo<Command[]>(() => {
+    const list: Command[] = [
+      { id: 'add', group: 'Actions', label: 'Add component', icon: <PlusIcon />, run: () => openAdd() },
+      { id: 'new-project', group: 'Actions', label: 'New project', icon: <FolderIcon />, run: () => setSheet({ mode: 'project' }) },
+      { id: 'all', group: 'Actions', label: 'Show all components', icon: <GridIcon />, run: goHome },
+      {
+        id: 'export',
+        group: 'Actions',
+        label: 'Export library',
+        keywords: 'backup download',
+        icon: <DownloadIcon />,
+        run: () => doExport(),
+      },
+      {
+        id: 'import',
+        group: 'Actions',
+        label: 'Import library',
+        keywords: 'restore upload backup',
+        icon: <UploadIcon />,
+        run: () => importRef.current?.click(),
+      },
+      ...(signedIn
+        ? [{ id: 'sync', group: 'Actions', label: 'Sync now', icon: <SyncIcon />, run: () => sync.syncNow() }]
+        : []),
+      ...(['dark', 'light', 'system'] as Theme[])
+        .filter((t) => t !== theme)
+        .map((t) => ({
+          id: `theme-${t}`,
+          group: 'Actions',
+          label: `Use ${t === 'system' ? 'system' : t} theme`,
+          keywords: 'theme appearance mode',
+          icon: <ContrastIcon />,
+          run: () => setTheme(t),
+        })),
+    ]
+    for (const p of projects) {
+      list.push({
+        id: `project-${p.id}`,
+        group: 'Projects',
+        label: p.name || 'Untitled project',
+        hint: `${projectCounts.get(p.id) ?? 0}`,
+        icon: <FolderIcon />,
+        run: () => {
+          setFilters(NO_FILTERS)
+          setQuery('')
+          openProject(p.id)
+        },
+      })
+    }
+    for (const f of facets.types) {
+      list.push({
+        id: `type-${f.id}`,
+        group: 'Filter by type',
+        label: f.label,
+        hint: `${f.count}`,
+        keywords: 'type filter',
+        icon: <SlidersIcon />,
+        run: () => setFilters({ ...NO_FILTERS, types: [f.id] }),
+      })
+    }
+    for (const e of entries ?? []) {
+      list.push({
+        id: `entry-${e.id}`,
+        group: 'Components',
+        label: e.name || domainOf(e.sourceUrl),
+        hint: e.type ? typeLabel(e.type) : domainOf(e.sourceUrl),
+        keywords: [domainOf(e.sourceUrl), ...e.tags, ...e.tech, typeLabel(e.type)].join(' '),
+        icon: <ImageIcon />,
+        run: () => openDetail(e.id),
+      })
+    }
+    return list
+  }, [entries, projects, projectCounts, facets.types, theme, signedIn, sync, openAdd, goHome, doExport, openProject, openDetail])
+
+  const menuProps = {
+    count: entries?.length ?? 0,
+    theme,
+    onTheme: setTheme,
+    onExport: () => doExport(),
+    onImport: doImport,
+    sync: syncStatus,
+    onSyncNow: () => sync.syncNow(),
+    onSignIn: () => setSheet({ mode: 'signin' }),
+    onSignOut: async () => {
+      await sync.signOut()
+      toast('Signed out of sync. Entries on this device stay here.')
+    },
+  }
+
+  const filterChips = [
+    ...filters.types.map((id) => ({ g: 'types' as const, id, label: typeLabel(id) })),
+    ...filters.tech.map((id) => ({ g: 'tech' as const, id, label: id })),
+    ...filters.tags.map((id) => ({ g: 'tags' as const, id, label: `#${id}` })),
+  ]
 
   return (
     <div className="app">
-      <header className="topbar">
-        <div className="topbar-inner">
-          <a className="brand" href="./" onClick={(e) => {
-            e.preventDefault()
-            setQuery('')
-            setActiveTags([])
-            window.scrollTo({ top: 0, behavior: 'smooth' })
-          }}>
-            <span className="brand-mark" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-              <i />
-            </span>
-            Modexo
-          </a>
-          <div className="search">
-            <SearchIcon />
-            <input
-              ref={searchRef}
-              type="search"
-              className="input"
-              placeholder="Search name, tag or site"
-              aria-label="Search the library"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  setQuery('')
-                  e.currentTarget.blur()
-                }
-              }}
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              enterKeyHint="search"
-            />
-            {query ? (
-              <button type="button" className="search-clear" aria-label="Clear search" onClick={() => setQuery('')}>
-                <XIcon size={14} />
+      <Sidebar
+        total={entries?.length ?? 0}
+        projects={projects}
+        projectCounts={projectCounts}
+        activeProject={activeProject}
+        onProject={openProject}
+        onNewProject={() => setSheet({ mode: 'project' })}
+        facets={facets}
+        filters={filters}
+        onToggle={toggleFilter}
+        onClearFilters={() => setFilters(NO_FILTERS)}
+        onHome={goHome}
+        footer={
+          <>
+            <SyncButton status={syncStatus} onClick={onSyncButton} labeled />
+            <Menu {...menuProps} placement="up" label="Settings" />
+          </>
+        }
+      />
+
+      <div className="content">
+        <header className="topbar">
+          <div className="topbar-inner">
+            <div className="topbar-brand">
+              <Brand onClick={goHome} />
+            </div>
+            <div className="search">
+              <SearchIcon />
+              <input
+                ref={searchRef}
+                type="search"
+                className="input"
+                placeholder={project ? `Search ${project.name || 'this project'}` : 'Search components'}
+                aria-label="Search the library"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onFocus={() => setSearchFocused(true)}
+                onBlur={() => setSearchFocused(false)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setQuery('')
+                    e.currentTarget.blur()
+                  }
+                }}
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                enterKeyHint="search"
+              />
+              {query ? (
+                <button type="button" className="search-clear" aria-label="Clear search" onClick={() => setQuery('')}>
+                  <XIcon size={14} />
+                </button>
+              ) : (
+                <kbd className="search-kbd" aria-hidden="true">
+                  /
+                </kbd>
+              )}
+            </div>
+            <div className="topbar-actions">
+              <button type="button" className="btn btn-invisible palette-btn" onClick={() => setPalette(true)}>
+                <span>Commands</span>
+                <kbd>{isMac ? '⌘K' : 'Ctrl K'}</kbd>
               </button>
-            ) : (
-              <kbd className="search-kbd" aria-hidden="true">
-                /
-              </kbd>
-            )}
+              <div className="phone-only topbar-phone">
+                <SyncButton status={syncStatus} onClick={onSyncButton} />
+                <Menu {...menuProps} />
+              </div>
+              <button type="button" className="btn btn-accent add-btn" onClick={() => openAdd()}>
+                <PlusIcon />
+                <span>Add component</span>
+              </button>
+            </div>
           </div>
-          <div className="sync-slot">
-            <SyncButton status={syncStatus} onClick={onSyncButton} />
-          </div>
-          <Menu
-            count={entries?.length ?? 0}
-            theme={theme}
-            onTheme={setTheme}
-            onExport={doExport}
-            onImport={doImport}
-            sync={syncStatus}
-            onSyncNow={() => sync.syncNow()}
-            onSignIn={() => setSheet({ mode: 'signin' })}
-            onSignOut={async () => {
-              await sync.signOut()
-              toast('Signed out of sync. Entries on this device stay here.')
+        </header>
+
+        <main className="main">
+          {project && (
+            <ProjectHeader
+              project={project}
+              count={scopeCount}
+              onBack={() => openProject(null)}
+              onEdit={() => setSheet({ mode: 'project', id: project.id })}
+              onExport={() => doExport(project.id)}
+            />
+          )}
+
+          {entries && entries.length > 0 && (
+            <div className="toolbar">
+              <div className="toolbar-title">
+                {!project && <h1>All components</h1>}
+                {(!project || filtering) && (
+                  <span className="result-count">
+                    {filtering ? `${visible.length} of ${scopeCount}` : scopeCount}
+                  </span>
+                )}
+              </div>
+              {filterChips.length > 0 && (
+                <div className="active-filters" aria-label="Active filters">
+                  {filterChips.map((c) => (
+                    <button
+                      key={`${c.g}:${c.id}`}
+                      type="button"
+                      className="chip chip-sm is-active"
+                      onClick={() => toggleFilter(c.g, c.id)}
+                      aria-label={`Remove filter ${c.label}`}
+                    >
+                      {c.label}
+                      <XIcon size={12} />
+                    </button>
+                  ))}
+                  <button type="button" className="link-btn" onClick={() => setFilters(NO_FILTERS)}>
+                    Clear
+                  </button>
+                </div>
+              )}
+              <div className="toolbar-end">
+                <button type="button" className="btn btn-sm phone-only" onClick={() => setSheet({ mode: 'filters' })}>
+                  <SlidersIcon /> Filters
+                  {activeFilters > 0 && <span className="count count-accent">{activeFilters}</span>}
+                </button>
+                <label className="size-control desktop-only" title="Card size">
+                  <GridIcon />
+                  <input
+                    type="range"
+                    min={SIZE_MIN}
+                    max={SIZE_MAX}
+                    step={20}
+                    value={cardSize}
+                    onChange={(e) => setCardSize(Number(e.target.value))}
+                    aria-label="Card size"
+                  />
+                </label>
+              </div>
+            </div>
+          )}
+
+          {entries === null ? null : entries.length === 0 ? (
+            <div className="empty empty-hero">
+              <div className="empty-art" aria-hidden="true">
+                <ImageIcon size={22} />
+              </div>
+              <h2>Start your library</h2>
+              <p>
+                Save a screenshot and the link where you found it. Code, prompts, type and a clip can come
+                later.
+              </p>
+              <button type="button" className="btn btn-accent" onClick={() => openAdd()}>
+                <PlusIcon /> Add component
+              </button>
+              <p className="empty-hint">
+                <span className="hint-desktop">Paste or drop a screenshot anywhere on this page. </span>
+                Moving from another device? Use Import in Settings.
+              </p>
+            </div>
+          ) : project && scopeCount === 0 ? (
+            <div className="empty">
+              <h2>No components in this project yet</h2>
+              <p>Open any component and add it from Details, or add a new one while this project is open.</p>
+              <button type="button" className="btn btn-accent" onClick={() => openAdd()}>
+                <PlusIcon /> Add component
+              </button>
+            </div>
+          ) : visible.length === 0 ? (
+            <div className="empty">
+              <h2>Nothing matches</h2>
+              <p>
+                No components match {tokens.length ? `"${query.trim()}"` : 'these filters'}
+                {tokens.length && activeFilters ? ' with these filters' : ''}.
+              </p>
+              <button type="button" className="btn" onClick={clearFilters}>
+                Clear search and filters
+              </button>
+            </div>
+          ) : (
+            <Masonry
+              items={visible}
+              keyOf={(e) => e.id}
+              ratioOf={ratioOf}
+              columnWidth={cardSize}
+              gap={GRID_GAP}
+              extra={CAPTION_H}
+              render={(e) => <Card entry={e} onOpen={openDetail} isNew={e.id === freshId} />}
+            />
+          )}
+        </main>
+      </div>
+
+      <TabBar
+        active={tab}
+        onLibrary={() => {
+          setSheet(null)
+          goHome()
+        }}
+        onProjects={() => setSheet({ mode: 'projects' })}
+        onSearch={() => {
+          window.scrollTo({ top: 0, behavior: 'smooth' })
+          searchRef.current?.focus()
+        }}
+        onAdd={() => openAdd()}
+      />
+
+      <input
+        ref={importRef}
+        type="file"
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0]
+          if (f) doImport(f)
+          e.target.value = ''
+        }}
+      />
+
+      {palette && <CommandPalette commands={commands} onClose={() => setPalette(false)} />}
+
+      {sheet?.mode === 'projects' && (
+        <Sheet title="Projects" onClose={() => setSheet(null)}>
+          <ul className="nav-list">
+            <li>
+              <button
+                type="button"
+                className={`nav-item${!activeProject ? ' is-on' : ''}`}
+                onClick={() => {
+                  openProject(null)
+                  setSheet(null)
+                }}
+              >
+                <GridIcon />
+                <span className="nav-label">All components</span>
+                <span className="nav-count">{entries?.length ?? 0}</span>
+              </button>
+            </li>
+          </ul>
+          <ProjectList
+            projects={projects}
+            counts={projectCounts}
+            active={activeProject}
+            onSelect={(id) => {
+              openProject(id)
+              setSheet(null)
             }}
           />
-          <button type="button" className="btn btn-accent add-btn" onClick={() => openAdd()}>
-            <PlusIcon />
-            <span>Add</span>
+          <button type="button" className="btn btn-block btn-dashed sheet-new" onClick={() => setSheet({ mode: 'project' })}>
+            <PlusIcon /> New project
           </button>
-        </div>
-      </header>
+        </Sheet>
+      )}
 
-      <main className="main">
-        <FilterBar
-          tags={tagCounts}
-          active={activeTags}
-          onToggle={(t) => setActiveTags((a) => (a.includes(t) ? a.filter((x) => x !== t) : [...a, t]))}
-          onClear={() => setActiveTags([])}
-        />
-
-        {entries && entries.length > 0 && filtering && (
-          <p className="result-line">
-            {visible.length} of {entries.length}
-            {visible.length === 0 ? '' : ' shown'}
-          </p>
-        )}
-
-        {entries === null ? null : entries.length === 0 ? (
-          <div className="empty">
-            <div className="empty-art" aria-hidden="true">
-              <ImageIcon size={20} />
-            </div>
-            <h2>Start your library</h2>
-            <p>Add a screenshot and the link where you found it. Name, tags, code, prompts and a clip can come later.</p>
-            <button type="button" className="btn btn-accent" onClick={() => openAdd()}>
-              <PlusIcon /> Add component
-            </button>
-            <p className="empty-hint">
-              <span className="hint-desktop">You can also paste or drop a screenshot anywhere on this page. </span>
-              Moving from another device? Use Import in the menu.
-            </p>
+      {sheet?.mode === 'filters' && (
+        <Sheet
+          title="Filters"
+          onClose={() => setSheet(null)}
+          footer={
+            <>
+              <button type="button" className="btn btn-invisible" disabled={!activeFilters} onClick={() => setFilters(NO_FILTERS)}>
+                Clear all
+              </button>
+              <button type="button" className="btn btn-primary" onClick={() => setSheet(null)}>
+                Show {visible.length} {visible.length === 1 ? 'component' : 'components'}
+              </button>
+            </>
+          }
+        >
+          <div className="filter-sheet">
+            <FilterGroups facets={facets} filters={filters} onToggle={toggleFilter} />
+            {!facets.types.length && !facets.tech.length && !facets.tags.length && (
+              <p className="nav-hint">Type, tech and tags you add show up here as filters.</p>
+            )}
           </div>
-        ) : visible.length === 0 ? (
-          <div className="empty">
-            <h2>Nothing matches</h2>
-            <p>No entries match {tokens.length ? `"${query.trim()}"` : 'these tags'}{tokens.length && activeTags.length ? ' with these tags' : ''}.</p>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                setQuery('')
-                setActiveTags([])
-              }}
-            >
-              Clear search and filters
-            </button>
-          </div>
-        ) : (
-          <div className="grid">
-            {visible.map((e) => (
-              <Card key={e.id} entry={e} onOpen={openDetail} isNew={e.id === freshId} />
-            ))}
-          </div>
-        )}
-      </main>
+        </Sheet>
+      )}
 
       {dragging && (
         <div className="drop-overlay" aria-hidden="true">
@@ -514,6 +1038,25 @@ export default function App() {
             requestClose()
           }}
           onCopyError={copyError}
+          projects={projects}
+          onAddToProject={(pid) => {
+            const p = projects.find((x) => x.id === pid)
+            addToProject(pid, detailEntry.id).then(() => p && toast(`Added to ${p.name}`))
+          }}
+          onRemoveFromProject={(pid) =>
+            editProject(pid, (p) => ({ ...p, items: p.items.filter((i) => i.entryId !== detailEntry.id) }))
+          }
+          onProjectNote={(pid, note) =>
+            editProject(pid, (p) => ({
+              ...p,
+              items: p.items.map((i) => (i.entryId === detailEntry.id ? { ...i, note } : i)),
+            }))
+          }
+          onNewProject={() => setSheet({ mode: 'project', addEntryId: detailEntry.id })}
+          onOpenProject={(pid) => {
+            pendingProject.current = pid
+            requestClose()
+          }}
         />
       )}
 
@@ -534,7 +1077,18 @@ export default function App() {
           initialImage={sheet.mode === 'add' ? sheet.image : undefined}
           initialUrl={sheet.mode === 'add' ? sheet.url : undefined}
           allTags={allTags}
+          allTech={allTech}
           onSave={saveEntry}
+          onClose={() => setSheet(null)}
+        />
+      )}
+
+      {sheet?.mode === 'project' && (!sheet.id || editProjectTarget) && (
+        <ProjectForm
+          key={sheet.id ?? 'new-project'}
+          project={editProjectTarget}
+          onSave={saveProject}
+          onDelete={editProjectTarget ? () => deleteProject(editProjectTarget.id) : undefined}
           onClose={() => setSheet(null)}
         />
       )}

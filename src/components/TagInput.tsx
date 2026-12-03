@@ -10,9 +10,12 @@ interface Props {
   value: string[]
   onChange: (tags: string[]) => void
   suggestions: string[]
+  placeholder?: string
+  /** Suggestions to show while the field is empty and focused. */
+  showAllWhenEmpty?: boolean
 }
 
-export function TagInput({ id, value, onChange, suggestions }: Props) {
+export function TagInput({ id, value, onChange, suggestions, placeholder = 'pricing, navbar, motion', showAllWhenEmpty }: Props) {
   const [text, setText] = useState('')
   const [focused, setFocused] = useState(false)
 
@@ -27,7 +30,7 @@ export function TagInput({ id, value, onChange, suggestions }: Props) {
 
   const matches = useMemo(() => {
     const q = normalizeTag(text)
-    if (!q) return []
+    if (!q) return showAllWhenEmpty ? suggestions.filter((s) => !value.includes(s)).slice(0, 12) : []
     return suggestions.filter((s) => !value.includes(s) && s.includes(q) && s !== q).slice(0, 8)
   }, [text, suggestions, value])
 
@@ -67,7 +70,7 @@ export function TagInput({ id, value, onChange, suggestions }: Props) {
             setFocused(false)
             commit(text)
           }}
-          placeholder={value.length ? '' : 'pricing, navbar, motion'}
+          placeholder={value.length ? '' : placeholder}
           autoCapitalize="off"
           autoCorrect="off"
           spellCheck={false}

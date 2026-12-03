@@ -49,3 +49,34 @@ export function highlight(code: string, lang: string): { html: string; lang: str
   const r = hljs.highlightAuto(code)
   return { html: r.value, lang: r.language ?? '' }
 }
+
+const BY_EXTENSION: Record<string, string> = {
+  html: 'xml',
+  htm: 'xml',
+  svg: 'xml',
+  vue: 'xml',
+  svelte: 'xml',
+  css: 'css',
+  scss: 'scss',
+  sass: 'scss',
+  js: 'javascript',
+  jsx: 'javascript',
+  mjs: 'javascript',
+  cjs: 'javascript',
+  ts: 'typescript',
+  tsx: 'typescript',
+  json: 'json',
+  sh: 'bash',
+  swift: 'swift',
+  kt: 'kotlin',
+  py: 'python',
+  md: 'markdown',
+  mdx: 'markdown',
+}
+
+/** The language set on a file, or one guessed from its extension, or '' to auto detect. */
+export function langForFile(f: { name: string; lang: string }) {
+  if (f.lang) return f.lang
+  const ext = f.name.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1]
+  return (ext && BY_EXTENSION[ext]) || ''
+}

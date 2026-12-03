@@ -135,3 +135,44 @@ export const SyncIcon = (p: P) => (
     <path d="M3.25 2.75V5.5H6M12.75 13.25V10.5H10" />
   </Svg>
 )
+export const ChevronIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="m6 4 4 4-4 4" />
+  </Svg>
+)
+export const GridIcon = (p: P) => (
+  <Svg {...p}>
+    <rect x="2.5" y="2.5" width="4.5" height="6" rx="1" />
+    <rect x="9" y="2.5" width="4.5" height="3.5" rx="1" />
+    <rect x="2.5" y="10.5" width="4.5" height="3" rx="1" />
+    <rect x="9" y="8" width="4.5" height="5.5" rx="1" />
+  </Svg>
+)
+export const FolderIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M2 4.5c0-.6.4-1 1-1h3l1.5 1.5H13c.6 0 1 .4 1 1v6.5c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1z" />
+  </Svg>
+)
+export const SparkleIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M8 2.5 9.2 6.8 13.5 8l-4.3 1.2L8 13.5 6.8 9.2 2.5 8l4.3-1.2z" />
+  </Svg>
+)
+export const SlidersIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6" />
+    <circle cx="10" cy="4.5" r="1.5" />
+    <circle cx="6" cy="11.5" r="1.5" />
+  </Svg>
+)
+export const SettingsIcon = (p: P) => (
+  <Svg {...p}>
+    <circle cx="8" cy="8" r="2" />
+    <path d="M8 1.75v1.5M8 12.75v1.5M14.25 8h-1.5M3.25 8h-1.5M12.4 3.6l-1.06 1.06M4.66 11.34 3.6 12.4M12.4 12.4l-1.06-1.06M4.66 4.66 3.6 3.6" />
+  </Svg>
+)
+export const CommandIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M6 6V4.5A1.5 1.5 0 1 0 4.5 6H6Zm0 0v4m0-4h4m-4 4v1.5A1.5 1.5 0 1 1 4.5 10H6Zm0 0h4m0-4V4.5A1.5 1.5 0 1 1 11.5 6H10Zm0 0v4m0 0v1.5a1.5 1.5 0 1 0 1.5-1.5H10Z" />
+  </Svg>
+)
