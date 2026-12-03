@@ -3,6 +3,7 @@ import {
   blobToDataUrl,
   dataUrlToBlob,
   getSettings,
+  getTarget,
   makeThumb,
   newId,
   type CaptureInput,
@@ -81,11 +82,12 @@ async function store(input: CaptureInput) {
     image,
     clip,
     thumb: image ? await makeThumb(image) : '',
+    project: await getTarget(),
   }
   await inbox.put(c)
   await inboxChanged()
   if ((await getSettings()).reviewNow) await openApp(c.id)
-  return { id: c.id, count: await inbox.count() }
+  return { id: c.id, count: await inbox.count(), project: c.project?.name ?? '' }
 }
 
 /** Focuses an open Modexo tab, or opens one, and asks it to review a capture. */
@@ -179,8 +181,12 @@ async function handle(msg: ToBackground, sender: chrome.runtime.MessageSender): 
       return null
     case 'clip-done': {
       setRecording(null)
+      // The recorder stores the clip itself but can't read storage, so the project goes on here.
+      const project = await getTarget()
+      const c = await inbox.get(msg.id).catch(() => undefined)
+      if (c && c.project === undefined) await inbox.put({ ...c, project })
       await inboxChanged()
-      const m: ToTab = { type: 'clip-saved', id: msg.id, count: msg.count }
+      const m: ToTab = { type: 'clip-saved', id: msg.id, count: msg.count, project: project?.name ?? '' }
       chrome.tabs.sendMessage(msg.tabId, m).catch(() => {})
       if ((await getSettings()).reviewNow) await openApp(msg.id)
       return null
@@ -218,6 +224,14 @@ async function handle(msg: ToBackground, sender: chrome.runtime.MessageSender): 
       return null
     case 'inbox-count':
       return inbox.count()
+    case 'projects': {
+      const projects = (Array.isArray(msg.projects) ? msg.projects : [])
+        .filter((p) => p && typeof p.id === 'string' && p.id && typeof p.name === 'string')
+        .slice(0, 500)
+        .map((p) => ({ id: p.id.slice(0, 80), name: p.name.slice(0, 120) || 'Untitled project' }))
+      await chrome.storage.local.set({ projects })
+      return null
+    }
     case 'status':
       return { recording: recording?.tabId ?? null, count: await inbox.count() }
   }

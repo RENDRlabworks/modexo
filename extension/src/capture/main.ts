@@ -58,8 +58,8 @@ async function save(part: Partial<CaptureInput> & Pick<CaptureInput, 'kind'>, wh
     reference: null,
     ...part,
   }
-  const { id } = await send<{ id: string }>({ type: 'save', capture })
-  savedToast(id, what)
+  const { id, project } = await send<{ id: string; project?: string }>({ type: 'save', capture })
+  savedToast(id, what, project)
 }
 
 const MODES: Record<Mode, () => Promise<void>> = {
@@ -88,7 +88,7 @@ if (!window.__modexoCapture) {
     if (msg.type === 'mode') run(msg.mode)
     else if (msg.type === 'clip-saved') {
       clipEnded()
-      savedToast(msg.id, 'Clip')
+      savedToast(msg.id, 'Clip', msg.project)
     } else if (msg.type === 'clip-failed') {
       clipEnded()
       if (msg.error) toast(msg.error, { error: true })

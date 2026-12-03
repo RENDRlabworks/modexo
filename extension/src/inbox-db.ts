@@ -59,5 +59,6 @@ export async function list(): Promise<CaptureSummary[]> {
       thumb: c.thumb,
       files: c.files.length,
       hasClip: !!c.clip,
+      project: c.project ?? null,
     }))
 }

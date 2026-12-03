@@ -1,4 +1,4 @@
-import { send, type Mode } from './shared'
+import { getProjects, send, type Mode } from './shared'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 
@@ -54,5 +54,26 @@ chrome.commands.getAll().then((cmds) => {
   }
 })
 
+/** Save to: the projects the app last shared, keeping the last one picked. */
+async function fillTarget() {
+  const { projects, target } = await getProjects()
+  const row = $('target-row')
+  const select = $<HTMLSelectElement>('target')
+  row.hidden = projects.length === 0
+  const sorted = [...projects].sort((a, b) => a.name.localeCompare(b.name))
+  select.replaceChildren(
+    new Option('Library', ''),
+    ...sorted.map((p) => new Option(p.name, p.id)),
+  )
+  select.value = projects.some((p) => p.id === target) ? target : ''
+}
+$<HTMLSelectElement>('target').onchange = (e) => {
+  chrome.storage.local.set({ target: (e.target as HTMLSelectElement).value })
+}
+
 refresh()
-chrome.storage.onChanged.addListener(refresh)
+fillTarget()
+chrome.storage.onChanged.addListener((changes) => {
+  refresh()
+  if (changes.projects) fillTarget()
+})
