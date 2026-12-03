@@ -18,14 +18,14 @@ npm run build          # static site in dist/, host it anywhere
 ## Using it
 
 - **Add**: tap Add, pick a screenshot, paste the source link, save. Everything else is optional and can be added later from Edit: name, tags, type, tech, license, code files, dependencies, install command, prompts, a clip, and reference HTML and CSS from a live site.
-- **Projects**: create one with New project, then add components from their detail view. A component can be in several projects and gets a note in each ("used on the pricing page"). Adding a component while a project is open puts it in that project. Deleting a project never deletes its components. A project's Export button saves just that project and its components as a `.modexo` file.
+- **Projects**: create one with New project, then add components from their detail view. A component can be in several projects and gets a note in each ("used on the pricing page"). Adding a component while a project is open puts it in that project. Deleting a project never deletes its components. A project's Export button saves just that project and its components as a `.modexo` file. Copy for AI copies the whole project as one Markdown document: the project, its notes, the list of components with what each is used for, then every component in order. A toast gives a rough token count and warns when it is large. Download for AI saves the same thing as a zip folder an AI coding tool can read: a README at the top, then one folder per component with its own README, screenshot, clip and code files.
 - **Laptop shortcuts**: paste or drop a screenshot anywhere to start an entry, paste a link to start one with the link filled in, press `/` to search, and Cmd/Ctrl+Enter to save a form.
 - **Clips** must be 20 seconds or shorter. Longer files are rejected with a message; there is no trimming.
 - **Search**: the field above the grid searches everything: name, tags, source, type, tech, dependencies, code files, prompts and the saved reference. Best matches come first, and when a word was found somewhere the card doesn't show (a line of code, a prompt), the card says where and shows the line. Opening that card lands on the file or prompt with the match highlighted. Narrow a search with `type:hero`, `tech:gsap`, `#tag` (or `tag:`), `from:site`, `code:word`, `prompt:word`, `license:mit` and `has:clip` (also `code`, `prompts`, `reference`, `install`, `type`). Quote a phrase with `"..."` and leave a word out with `-word`, so `-has:type` lists components with no type yet. Focus the empty field to see these tips.
 - **Filters**: on a laptop the sidebar's Type, Tech and Tags rows each open their list of filters; on a phone they are behind the Filters button. Picking several types widens the grid, picking several tech or tags narrows it. The slider above the grid sets the card size.
 - **Sidebar**: press `F` to find a filter or project by name (arrow keys and Enter pick one). Cmd/Ctrl+\\ collapses the sidebar to an icon rail; hover an icon for its name. The block at the bottom shows whether this device syncs.
 - **Commands**: Cmd/Ctrl+K opens the command palette to jump to a component or project, filter by type, add, sync, export or import.
-- **Detail**: tap a card. On a laptop the screenshot sits on the left and the tabs (code, prompts, details, reference) on the right; on a phone they stack. Copy for AI copies the whole entry as one Markdown document: facts, prompts, install command, code and reference. Very tall full page captures scroll inside the preview.
+- **Detail**: tap a card. On a laptop the screenshot sits on the left and the tabs (code, prompts, details, reference) on the right; on a phone they stack. Copy for AI copies the whole entry as one Markdown document: facts, prompts, install command, code and reference. Opened from a project, it includes what the component is used for there. Copy screenshot puts the screenshot on the clipboard as a PNG, to paste next to the text. Download for AI saves a zip folder with a README that links the screenshot, clip and code files beside it. On a phone it opens the share sheet. Very tall full page captures scroll inside the preview.
 - **Look**: dark by default. Menu, then Theme, switches to light or follows the system.
 
 ## Auto-fill
@@ -110,7 +110,8 @@ Version 2 adds projects and the multi-file entry fields. Version 1 files still i
 | `src/components/InboxSheet.tsx` | Captures from the extension waiting to be added |
 | `src/components/ProjectHeader.tsx` | The open project's header |
 | `src/components/ProjectForm.tsx` | New and edit project sheet |
-| `src/bundle.ts` | Builds the Copy for AI Markdown for an entry |
+| `src/bundle.ts` | Copy for AI: Markdown for an entry or a project, Download for AI folders, screenshot to clipboard |
+| `src/zip.ts` | Small zip writer for Download for AI |
 | `src/protection.ts` | Persistent storage request, last backup record and the backup nudge rules |
 | `src/components/BackupNudge.tsx` | The backup banner above the grid |
 | `src/types.ts` | Entry, project and tombstone shapes |

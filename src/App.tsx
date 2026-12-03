@@ -42,8 +42,11 @@ import {
   PanelIcon,
   InboxIcon,
   SparkleIcon,
+  CodeIcon,
 } from './components/Icons'
 import { AiSettingsSheet } from './components/AiSettings'
+import { entryZip, estimateTokens, formatTokens, projectBundle, projectZip, type ProjectPart } from './bundle'
+import { copyText } from './clipboard'
 import { ruleFill } from './autofill'
 
 type SheetState =
@@ -662,6 +665,21 @@ export default function App() {
     [activeProject, toast, sync],
   )
 
+  /** Hands a file to the share sheet on phones, or downloads it. Resolves false when the person cancels. */
+  const saveFile = useCallback(async (file: File, title: string) => {
+    const coarse = matchMedia('(pointer: coarse)').matches
+    if (coarse && navigator.canShare?.({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title })
+        return true
+      } catch (err) {
+        if ((err as Error).name === 'AbortError') return false
+      }
+    }
+    downloadBlob(file, file.name)
+    return true
+  }, [])
+
   /** Exports the whole library, or one project with only its components. */
   const doExport = useCallback(
     async (projectId?: string) => {
@@ -679,21 +697,59 @@ export default function App() {
         recordBackup(list.length)
         setNudge(false)
       }
-      const coarse = matchMedia('(pointer: coarse)').matches
-      if (coarse && navigator.canShare?.({ files: [file] })) {
-        try {
-          await navigator.share({ files: [file], title: only ? `Modexo project: ${only.name}` : 'Modexo library' })
-          done()
-          return
-        } catch (err) {
-          if ((err as Error).name === 'AbortError') return
-        }
-      }
-      downloadBlob(file, name)
+      if (!(await saveFile(file, only ? `Modexo project: ${only.name}` : 'Modexo library'))) return
       done()
       toast(`Exported ${list.length} ${list.length === 1 ? 'entry' : 'entries'}`)
     },
-    [entries, projects, toast],
+    [entries, projects, toast, saveFile],
+  )
+
+  // ---------------------------------------------------------------- Copy for AI
+
+  /** A project's components in project order, with their notes. */
+  const partsOf = useCallback(
+    (p: Project): ProjectPart[] => {
+      const byId = new Map((entries ?? []).map((e) => [e.id, e]))
+      return p.items.flatMap((i) => {
+        const entry = byId.get(i.entryId)
+        return entry ? [{ entry, note: i.note }] : []
+      })
+    },
+    [entries],
+  )
+
+  const copyProject = useCallback(
+    async (p: Project) => {
+      const parts = partsOf(p)
+      if (!parts.length) return
+      const text = projectBundle(p, parts)
+      if (!(await copyText(text))) {
+        toast('Copy failed. Try Download for AI instead.', 'error')
+        return
+      }
+      const tokens = estimateTokens(text)
+      const what = `${parts.length} ${parts.length === 1 ? 'component' : 'components'}`
+      toast(
+        tokens > 100_000
+          ? `Copied ${what}, about ${formatTokens(tokens)} tokens. That is a lot for one chat; Download for AI keeps it in files.`
+          : `Copied ${what} for AI, about ${formatTokens(tokens)} tokens`,
+      )
+    },
+    [partsOf, toast],
+  )
+
+  const downloadForAi = useCallback(
+    async (what: { entry: Entry } | { project: Project }) => {
+      try {
+        const { blob, name } =
+          'entry' in what ? await entryZip(what.entry) : await projectZip(what.project, partsOf(what.project))
+        const file = new File([blob], name, { type: 'application/zip' })
+        if (await saveFile(file, name)) toast('Saved a folder for AI: a README, screenshots and code')
+      } catch (err) {
+        toast(`Could not build the folder: ${(err as Error).message}`, 'error')
+      }
+    },
+    [partsOf, saveFile, toast],
   )
 
   const doImport = useCallback(
@@ -856,6 +912,26 @@ export default function App() {
       ...(signedIn
         ? [{ id: 'sync', group: 'Actions', label: 'Sync now', icon: <SyncIcon />, run: () => sync.syncNow() }]
         : []),
+      ...(project && project.items.length
+        ? [
+            {
+              id: 'copy-project',
+              group: 'Actions',
+              label: `Copy ${project.name || 'project'} for AI`,
+              keywords: 'copy project ai markdown bundle prompt claude cursor',
+              icon: <SparkleIcon />,
+              run: () => copyProject(project),
+            },
+            {
+              id: 'download-project',
+              group: 'Actions',
+              label: `Download ${project.name || 'project'} for AI`,
+              keywords: 'download zip folder project ai readme claude code cursor',
+              icon: <CodeIcon />,
+              run: () => downloadForAi({ project }),
+            },
+          ]
+        : []),
       {
         id: 'fill-missing',
         group: 'Actions',
@@ -929,7 +1005,7 @@ export default function App() {
       })
     }
     return list
-  }, [entries, projects, projectCounts, facets.types, theme, signedIn, sync, openAdd, goHome, doExport, openProject, openDetail, rail, setRail, fillMissing])
+  }, [entries, projects, projectCounts, facets.types, theme, signedIn, sync, openAdd, goHome, doExport, openProject, openDetail, rail, setRail, fillMissing, project, copyProject, downloadForAi])
 
   const menuProps = {
     count: entries?.length ?? 0,
@@ -1069,6 +1145,8 @@ export default function App() {
               onBack={() => openProject(null)}
               onEdit={() => setSheet({ mode: 'project', id: project.id })}
               onExport={() => doExport(project.id)}
+              onCopy={() => copyProject(project)}
+              onDownload={() => downloadForAi({ project })}
             />
           )}
 
@@ -1281,6 +1359,8 @@ export default function App() {
             requestClose()
           }}
           onCopyError={copyError}
+          onDownload={() => downloadForAi({ entry: detailEntry })}
+          projectNote={project?.items.find((i) => i.entryId === detailEntry.id)?.note || undefined}
           projects={projects}
           onAddToProject={(pid) => {
             const p = projects.find((x) => x.id === pid)

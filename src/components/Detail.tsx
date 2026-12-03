@@ -3,12 +3,12 @@ import type { Entry, Project } from '../types'
 import { MAX_CARD_RATIO, blobUrl, domainOf, formatSeconds, thumbPosition } from '../media'
 import { langForFile } from '../highlight'
 import { licenseLabel, typeLabel } from '../taxonomy'
-import { entryBundle, installFor } from '../bundle'
+import { copyImage, entryBundle, installFor } from '../bundle'
 import type { Hit } from '../search'
 import { CodeBlock } from './CodeBlock'
 import { Marked } from './Marked'
 import { CopyButton } from './CopyButton'
-import { ExternalIcon, PencilIcon, PlusIcon, SparkleIcon, TrashIcon, XIcon } from './Icons'
+import { CheckIcon, DownloadIcon, ExternalIcon, ImageIcon, PencilIcon, PlusIcon, SparkleIcon, TrashIcon, XIcon } from './Icons'
 
 const OPEN_MS = 480
 const CLOSE_MS = 360
@@ -24,6 +24,10 @@ interface Props {
   onEdit: () => void
   onTag: (tag: string) => void
   onCopyError: () => void
+  /** Saves the entry as a folder for AI tools (a zip). */
+  onDownload: () => Promise<void>
+  /** The entry's note in the project being looked at, for Copy for AI. */
+  projectNote?: string
   projects: Project[]
   onAddToProject: (projectId: string) => void
   onRemoveFromProject: (projectId: string) => void
@@ -95,6 +99,8 @@ export function Detail({
   onEdit,
   onTag,
   onCopyError,
+  onDownload,
+  projectNote,
   projects,
   onAddToProject,
   onRemoveFromProject,
@@ -113,6 +119,8 @@ export function Detail({
   const closing = useRef(false)
   const [landed, setLanded] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [shotCopied, setShotCopied] = useState(false)
+  const [downloading, setDownloading] = useState(false)
   // Opened from a search: start on the file or prompt that matched.
   const [opened] = useState(() => hit ?? null)
   const [fileIndex, setFileIndex] = useState(() => (opened?.where === 'file' ? opened.index : 0))
@@ -364,7 +372,7 @@ export function Detail({
               <div className="detail-cta">
                 <CopyButton
                   text=""
-                  getText={() => entryBundle(entry)}
+                  getText={() => entryBundle(entry, { note: projectNote })}
                   label="Copy for AI"
                   icon={<SparkleIcon />}
                   className="btn-accent btn-cta"
@@ -373,6 +381,36 @@ export function Detail({
                 {entry.files.length === 1 && (
                   <CopyButton text={entry.files[0].content} label="Copy code" className="btn-cta" onError={onCopyError} />
                 )}
+                <button
+                  type="button"
+                  className={`btn btn-cta btn-icon copy-btn${shotCopied ? ' is-copied' : ''}`}
+                  aria-label={shotCopied ? 'Screenshot copied' : 'Copy screenshot'}
+                  title="Copy screenshot"
+                  onClick={async () => {
+                    if (!(await copyImage(entry.image))) return onCopyError()
+                    setShotCopied(true)
+                    setTimeout(() => setShotCopied(false), 1600)
+                  }}
+                >
+                  {shotCopied ? <CheckIcon /> : <ImageIcon />}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-cta btn-icon"
+                  aria-label="Download for AI"
+                  title="Download for AI: a folder with a README, the screenshot and the code"
+                  disabled={downloading}
+                  onClick={async () => {
+                    setDownloading(true)
+                    try {
+                      await onDownload()
+                    } finally {
+                      setDownloading(false)
+                    }
+                  }}
+                >
+                  <DownloadIcon />
+                </button>
               </div>
             </div>
 

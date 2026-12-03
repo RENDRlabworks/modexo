@@ -1,6 +1,7 @@
+import { useState } from 'react'
 import type { Project } from '../types'
 import { domainOf } from '../media'
-import { ArrowLeftIcon, DownloadIcon, ExternalIcon, PencilIcon } from './Icons'
+import { ArrowLeftIcon, CodeIcon, DownloadIcon, ExternalIcon, PencilIcon, SparkleIcon } from './Icons'
 
 interface Props {
   project: Project
@@ -8,9 +9,14 @@ interface Props {
   onBack: () => void
   onEdit: () => void
   onExport: () => void
+  /** Copies the whole project for AI as one Markdown document. */
+  onCopy: () => void
+  /** Saves the project as a folder for AI tools. */
+  onDownload: () => Promise<void>
 }
 
-export function ProjectHeader({ project, count, onBack, onEdit, onExport }: Props) {
+export function ProjectHeader({ project, count, onBack, onEdit, onExport, onCopy, onDownload }: Props) {
+  const [busy, setBusy] = useState(false)
   return (
     <header className="project-head">
       <button type="button" className="btn btn-sm btn-invisible project-back" onClick={onBack}>
@@ -28,6 +34,25 @@ export function ProjectHeader({ project, count, onBack, onEdit, onExport }: Prop
           {project.notes && <p className="project-head-notes">{project.notes}</p>}
         </div>
         <div className="project-head-actions">
+          <button type="button" className="btn btn-sm btn-accent" disabled={!count} onClick={onCopy}>
+            <SparkleIcon /> Copy for AI
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!count || busy}
+            title="A folder with a README, every screenshot and all the code"
+            onClick={async () => {
+              setBusy(true)
+              try {
+                await onDownload()
+              } finally {
+                setBusy(false)
+              }
+            }}
+          >
+            <CodeIcon /> {busy ? 'Packing' : 'Download for AI'}
+          </button>
           <button type="button" className="btn btn-sm" onClick={onEdit}>
             <PencilIcon /> Edit
           </button>
