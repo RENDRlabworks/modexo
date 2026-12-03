@@ -3344,3 +3344,66 @@ mark {
     transition-duration: 1ms !important;
   }
 }
+
+/* Auto-fill */
+.hint-auto {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent-tint);
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+.ai-fill {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.ai-fill .btn svg {
+  color: var(--accent);
+}
+.ai-fill-note {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--fg-subtle);
+}
+.ai-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 4px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-subtle);
+}
+.ai-setup-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+}
+.ai-setup-head span {
+  color: var(--fg-muted);
+}
+.ai-setup-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.segmented.segmented-block {
+  margin-left: 0;
+  align-self: stretch;
+}
+.segmented.segmented-block button {
+  flex: 1;
+  height: 30px;
+  font-size: 13px;
+}

@@ -28,6 +28,13 @@ npm run build          # static site in dist/, host it anywhere
 - **Detail**: tap a card. On a laptop the screenshot sits on the left and the tabs (code, prompts, details, reference) on the right; on a phone they stack. Copy for AI copies the whole entry as one Markdown document: facts, prompts, install command, code and reference. Very tall full page captures scroll inside the preview.
 - **Look**: dark by default. Menu, then Theme, switches to light or follows the system.
 
+## Auto-fill
+
+- **Rules, always on**: while you add or edit an entry, Modexo fills empty fields from what it can read. The name comes from a code file name (`glow-button.tsx` becomes "Glow button") or the link's last part (`/components/background-beams`). The type comes from words in the name, file names, link and tags. Tech comes from imports and code (Motion, GSAP, Three.js, Tailwind classes, shadcn, GLSL and more), dependencies from the packages the code imports, and the license from an MIT or other open source header. Fields filled this way say Auto and keep updating until you edit them.
+- **Fill in missing details**: in the menu or the command palette, runs the same rules over the whole library and fills only fields that are empty.
+- **AI fill, with your own key**: Fill with AI, under the source link, asks a model for the name, type, tech and a prompt that recreates the component, from the screenshot, link, code and reference. It fills empty fields, adds tech, and adds the prompt alongside any you have. The first time, it asks for a key. Anthropic is the default (Claude Opus 5.5 unless you name another model); any OpenAI-compatible endpoint works too, including OpenRouter and a local Ollama or LM Studio with a model that reads images. A local server has to allow requests from the app's address.
+- **Privacy**: the key is kept in this browser only, never synced or exported. Requests go straight from the browser to the provider you chose and are billed to your key. Change or remove the key under AI fill settings.
+
 ## Browser extension
 
 The extension in `extension/` captures from any page in Chrome, Arc, Edge or Brave and hands each capture to the app.
@@ -94,7 +101,10 @@ Version 2 adds projects and the multi-file entry fields. Version 1 files still i
 | `src/components/Card.tsx` | Grid card with hover clip playback |
 | `src/components/CommandPalette.tsx` | Cmd/Ctrl+K palette |
 | `src/components/Detail.tsx` | Split detail view and the card expand animation |
-| `src/components/EntryForm.tsx` | Add and edit sheet, duplicate warning, adding a capture to an existing entry |
+| `src/components/EntryForm.tsx` | Add and edit sheet, auto-fill and AI fill, duplicate warning, adding a capture to an existing entry |
+| `src/autofill.ts` | Rules that fill name, type, tech, dependencies and license from code, links and names |
+| `src/ai.ts` | AI fill with the person's own key: Anthropic or an OpenAI-compatible endpoint |
+| `src/components/AiSettings.tsx` | AI fill settings, as a sheet and inline in the add form |
 | `src/draft.ts` | Unsaved entry drafts, duplicate detection and merging captured parts into an entry |
 | `src/extension.ts` | Talks to the browser extension through its bridge script |
 | `src/components/InboxSheet.tsx` | Captures from the extension waiting to be added |
