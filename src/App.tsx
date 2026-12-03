@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import type { Entry, Project } from './types'
 import * as db from './db'
 import { downloadBlob, exportLibrary, merge, readLibrary } from './archive'
@@ -19,8 +19,10 @@ import { ProjectHeader } from './components/ProjectHeader'
 import { TabBar } from './components/TabBar'
 import { BackupNudge } from './components/BackupNudge'
 import { CommandPalette, type Command } from './components/CommandPalette'
+import { SearchTips } from './components/SearchTips'
 import { Sheet } from './components/Sheet'
 import { createSync, type SyncStatus } from './sync'
+import { parseQuery, search, type Result } from './search'
 import { lastBackup, recordBackup, recordNudge, requestPersistence, shouldNudge } from './protection'
 import {
   ContrastIcon,
@@ -57,6 +59,8 @@ const SIZE_MAX = 440
 const GRID_GAP = 16
 /** Caption height under each card image, used to balance masonry columns. */
 const CAPTION_H = 46
+/** The search hint under a card's caption: place and matching line. */
+const HIT_H = 44
 
 /** Dark is the default; light and system are opt in. Stored as 'dark' | 'light' | 'system'. */
 function readTheme(): Theme {
@@ -105,14 +109,6 @@ const readRail = () => {
   }
 }
 const isDesktop = () => matchMedia('(min-width: 1024px)').matches
-
-function matches(e: Entry, tokens: string[]) {
-  if (!tokens.length) return true
-  const hay = [e.name, ...e.tags, domainOf(e.sourceUrl), typeLabel(e.type), ...e.tech, ...e.dependencies]
-    .join(' ')
-    .toLowerCase()
-  return tokens.every((t) => hay.includes(t))
-}
 
 const byNewest = (a: Entry, b: Entry) => b.createdAt - a.createdAt
 const byName = (a: Project, b: Project) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
@@ -316,27 +312,35 @@ export default function App() {
     setFilters((f) => ({ ...f, [g]: f[g].includes(id) ? f[g].filter((x) => x !== id) : [...f[g], id] }))
   }, [])
 
-  const tokens = useMemo(
-    () =>
-      query
-        .toLowerCase()
-        .split(/\s+/)
-        .map((t) => t.replace(/^#/, ''))
-        .filter(Boolean),
-    [query],
-  )
+  // Typing stays responsive on big libraries: the grid catches up with the query a beat later.
+  const deferredQuery = useDeferredValue(query)
+  const parsed = useMemo(() => parseQuery(deferredQuery), [deferredQuery])
+  const searching = parsed.terms.length > 0
   // Types match any selected (an entry has one type); tech and tags must all match.
-  const passes = useCallback(
-    (e: Entry) =>
+  const check = useCallback(
+    (e: Entry): Result | null =>
       (!filters.types.length || filters.types.includes(e.type)) &&
       filters.tech.every((t) => e.tech.includes(t)) &&
-      filters.tags.every((t) => e.tags.includes(t)) &&
-      matches(e, tokens),
-    [filters, tokens],
+      filters.tags.every((t) => e.tags.includes(t))
+        ? search(e, parsed)
+        : null,
+    [filters, parsed],
   )
-  const visible = useMemo(() => scope.filter(passes), [scope, passes])
+  const passes = useCallback((e: Entry) => !!check(e), [check])
+  const { visible, results } = useMemo(() => {
+    const results = new Map<string, Result>()
+    const list = scope.filter((e) => {
+      const r = check(e)
+      if (r) results.set(e.id, r)
+      return !!r
+    })
+    // Free-text searches list the best matches first; filters alone keep the usual order.
+    if (parsed.ranked) list.sort((a, b) => results.get(b.id)!.score - results.get(a.id)!.score)
+    return { visible: list, results }
+  }, [scope, check, parsed])
+  const hitHeight = useCallback((e: Entry) => (results.get(e.id)?.hit ? HIT_H : 0), [results])
   const activeFilters = filterCount(filters)
-  const filtering = tokens.length > 0 || activeFilters > 0
+  const filtering = searching || activeFilters > 0
   const scopeCount = scope.length
   const clearFilters = useCallback(() => {
     setFilters(NO_FILTERS)
@@ -775,7 +779,7 @@ export default function App() {
         group: 'Components',
         label: e.name || domainOf(e.sourceUrl),
         hint: e.type ? typeLabel(e.type) : domainOf(e.sourceUrl),
-        keywords: [domainOf(e.sourceUrl), ...e.tags, ...e.tech, typeLabel(e.type)].join(' '),
+        keywords: [domainOf(e.sourceUrl), ...e.tags, ...e.tech, typeLabel(e.type), ...e.files.map((f) => f.name), ...e.dependencies].join(' '),
         icon: <ImageIcon />,
         run: () => openDetail(e.id),
       })
@@ -855,6 +859,15 @@ export default function App() {
                 spellCheck={false}
                 enterKeyHint="search"
               />
+              {searchFocused && !query && entries && entries.length > 0 && (
+                <SearchTips
+                  facets={facets}
+                  onPick={(q) => {
+                    setQuery(q.endsWith(':') || q === '-' ? q : `${q} `)
+                    searchRef.current?.focus()
+                  }}
+                />
+              )}
               {query ? (
                 <button type="button" className="search-clear" aria-label="Clear search" onClick={() => setQuery('')}>
                   <XIcon size={14} />
@@ -986,8 +999,8 @@ export default function App() {
             <div className="empty">
               <h2>Nothing matches</h2>
               <p>
-                No components match {tokens.length ? `"${query.trim()}"` : 'these filters'}
-                {tokens.length && activeFilters ? ' with these filters' : ''}.
+                No components match {searching ? `"${query.trim()}"` : 'these filters'}
+                {searching && activeFilters ? ' with these filters' : ''}.
               </p>
               <button type="button" className="btn" onClick={clearFilters}>
                 Clear search and filters
@@ -1001,7 +1014,8 @@ export default function App() {
               columnWidth={cardSize}
               gap={GRID_GAP}
               extra={CAPTION_H}
-              render={(e) => <Card entry={e} onOpen={openDetail} isNew={e.id === freshId} />}
+              extraOf={hitHeight}
+              render={(e) => <Card entry={e} onOpen={openDetail} isNew={e.id === freshId} hit={results.get(e.id)?.hit} />}
             />
           )}
         </main>
@@ -1104,6 +1118,7 @@ export default function App() {
         <Detail
           key={`detail:${detailEntry.id}`}
           entry={detailEntry}
+          hit={results.get(detailEntry.id)?.hit}
           closeSignal={closeSignal}
           requestClose={requestClose}
           onClosed={onDetailClosed}

@@ -11,6 +11,8 @@ interface Props<T> {
   gap: number
   /** Fixed height under each image, such as a caption. */
   extra: number
+  /** Height added to one item on top of `extra`, like a search hint. */
+  extraOf?: (item: T) => number
   minColumns?: number
 }
 
@@ -18,7 +20,7 @@ interface Props<T> {
  * Masonry that keeps reading order across rows: each item goes into the currently shortest
  * column. Heights come from known aspect ratios, so nothing has to render before layout.
  */
-export function Masonry<T>({ items, ratioOf, keyOf, render, columnWidth, gap, extra, minColumns = 2 }: Props<T>) {
+export function Masonry<T>({ items, ratioOf, keyOf, render, columnWidth, gap, extra, extraOf, minColumns = 2 }: Props<T>) {
   const ref = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
 
@@ -40,10 +42,10 @@ export function Masonry<T>({ items, ratioOf, keyOf, render, columnWidth, gap, ex
       let shortest = 0
       for (let i = 1; i < count; i++) if (heights[i] < heights[shortest] - 1) shortest = i
       cols[shortest].push(item)
-      heights[shortest] += colW * ratioOf(item) + extra + gap
+      heights[shortest] += colW * ratioOf(item) + extra + (extraOf?.(item) ?? 0) + gap
     }
     return cols
-  }, [items, count, width, gap, extra, columnWidth, ratioOf])
+  }, [items, count, width, gap, extra, extraOf, columnWidth, ratioOf])
 
   return (
     <div className="masonry" ref={ref} style={{ gap }}>
