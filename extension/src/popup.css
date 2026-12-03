@@ -1,0 +1,25 @@
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; width: 320px; padding: 8px; background: #09090b; color: #fafafa; font: 13px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; cursor: pointer; }
+header { display: flex; align-items: center; gap: 8px; padding: 4px 4px 8px 6px; }
+.brand { flex: 1; font-weight: 600; font-size: 14px; }
+.icon { width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; color: #a1a1aa; }
+.icon:hover { background: #18181b; color: #fafafa; }
+nav { display: flex; flex-direction: column; gap: 2px; }
+nav button { display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto; column-gap: 8px; text-align: left; padding: 9px 10px; border: 0; border-radius: 10px; background: transparent; }
+nav button:hover, nav button:focus-visible { background: #18181b; outline: none; }
+nav b { font-weight: 500; }
+nav small { grid-column: 1; color: #71717a; font-size: 12px; }
+nav kbd { grid-column: 2; grid-row: 1 / span 2; align-self: center; font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; color: #71717a; }
+nav kbd:empty { display: none; }
+#recording { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; padding: 8px 8px 8px 12px; border-radius: 10px; background: rgba(229,72,77,.12); }
+#recording[hidden] { display: none; }
+#recording span:nth-child(2) { flex: 1; }
+.rec { width: 8px; height: 8px; border-radius: 50%; background: #e5484d; }
+.stop { border: 0; border-radius: 8px; padding: 6px 12px; background: #e5484d; color: #fff; font-weight: 500; }
+#error { margin: 6px 4px 0; padding: 8px 10px; border-radius: 8px; background: rgba(229,72,77,.12); color: #fda4af; font-size: 12px; }
+footer { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 10px 4px 2px 6px; border-top: 1px solid #27272a; }
+#count { flex: 1; color: #a1a1aa; font-size: 12px; }
+.open { border: 0; border-radius: 8px; padding: 7px 12px; background: #c8f53c; color: #0a0f00; font-weight: 600; }
+.open:hover { background: #d6ff5c; }

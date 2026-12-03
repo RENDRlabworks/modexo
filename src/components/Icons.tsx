@@ -207,3 +207,9 @@ export const ShieldIcon = (p: P) => (
     <path d="m5.75 8 1.6 1.6 2.9-3.1" />
   </Svg>
 )
+export const InboxIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M2.5 9.5h3l1 1.5h3l1-1.5h3" />
+    <path d="M4 3.5h8l1.5 6v3a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-3z" />
+  </Svg>
+)

@@ -28,6 +28,22 @@ npm run build          # static site in dist/, host it anywhere
 - **Detail**: tap a card. On a laptop the screenshot sits on the left and the tabs (code, prompts, details, reference) on the right; on a phone they stack. Copy for AI copies the whole entry as one Markdown document: facts, prompts, install command, code and reference. Very tall full page captures scroll inside the preview.
 - **Look**: dark by default. Menu, then Theme, switches to light or follows the system.
 
+## Browser extension
+
+The extension in `extension/` captures from any page in Chrome, Arc, Edge or Brave and hands each capture to the app.
+
+- **Install it**: run `npm run build:extension`, open `chrome://extensions`, turn on Developer mode, choose Load unpacked and pick `extension/dist`. For working on the app locally, `npm run dev:extension` builds one that also talks to `localhost`.
+- **Capture**: click the Modexo icon, or use a shortcut:
+  - **Screenshot an area** (Alt+Shift+S): drag over part of the page. Enter takes the whole view.
+  - **Pick an element** (Alt+Shift+E): hover and click. Arrow up and down widen or narrow the pick. Saves a screenshot plus the element's HTML and the computed CSS that styles it, keyframes included, as a reference.
+  - **Save code blocks** (Alt+Shift+C): lists every code block on the page, including ones hidden behind tabs, with file names and languages read from the page. Untick what you don't need. Repeated npm, pnpm and yarn install tabs collapse into one install command, and its packages become the dependencies.
+  - **Record a clip**: drag over part of the page, and recording starts after a three second countdown. It stops at Stop, Esc, the toolbar button, or 20 seconds.
+  - **Save a video**: saves the video file from a post when the site allows it and it is 20 seconds or shorter. Otherwise Record it records the video's area instead.
+- **Inbox**: captures wait in the extension, and the toolbar badge counts them. In the app, the Inbox button opens the list. Review opens the add form filled in from the capture; the capture leaves the inbox only once it is saved or discarded. Review on the toast after a capture, or the Open Modexo to review setting, jumps straight to that form.
+- **Duplicates**: when a new entry has the same page or the same code as one in the library, the add form says so. Add to existing adds the capture's code, clip, reference and dependencies to that entry; Save anyway keeps it separate. This applies to anything added, not only captures.
+- **Where the app lives**: the extension talks to `https://modexo.dev` by default. If you run your own copy, set its address in the extension's settings, and the extension asks for access to that one site.
+- **Permissions**: the extension only touches a page when you start a capture there (`activeTab`), records only the tab you started from (`tabCapture`), and sends captures nowhere but the Modexo app.
+
 ## Sync
 
 Setup on Vercel, once:
@@ -78,7 +94,10 @@ Version 2 adds projects and the multi-file entry fields. Version 1 files still i
 | `src/components/Card.tsx` | Grid card with hover clip playback |
 | `src/components/CommandPalette.tsx` | Cmd/Ctrl+K palette |
 | `src/components/Detail.tsx` | Split detail view and the card expand animation |
-| `src/components/EntryForm.tsx` | Add and edit sheet |
+| `src/components/EntryForm.tsx` | Add and edit sheet, duplicate warning, adding a capture to an existing entry |
+| `src/draft.ts` | Unsaved entry drafts, duplicate detection and merging captured parts into an entry |
+| `src/extension.ts` | Talks to the browser extension through its bridge script |
+| `src/components/InboxSheet.tsx` | Captures from the extension waiting to be added |
 | `src/components/ProjectHeader.tsx` | The open project's header |
 | `src/components/ProjectForm.tsx` | New and edit project sheet |
 | `src/bundle.ts` | Builds the Copy for AI Markdown for an entry |
@@ -94,5 +113,13 @@ Version 2 adds projects and the multi-file entry fields. Version 1 files still i
 | `api/` | Vercel functions: passcode session, library index and writes, upload tokens, media fallback |
 | `dev/devApi.ts` | Local stand-in for `api/` used by `npm run dev` |
 | `src/styles.css` | Tokens for light and dark, all styling |
+| `extension/src/background.ts` | Extension service worker: starts captures, takes screenshots, keeps the inbox, opens the app |
+| `extension/src/capture/` | In-page capture UI: area, element picker, code block picker, video list, clip controls |
+| `extension/src/capture/reference.ts` | Copies an element's HTML and the computed CSS that differs from browser defaults |
+| `extension/src/capture/codeblocks.ts` | Finds code blocks and reads their language, file name and install commands |
+| `extension/src/offscreen.ts` | Records a cropped region of the tab as WebM |
+| `extension/src/bridge.ts` | Runs on the app's pages and relays between the app and the extension |
+| `extension/src/inbox-db.ts` | The extension's inbox in IndexedDB |
+| `extension/src/popup.ts`, `options.ts` | Toolbar menu and settings page |
 
 The card expand works by flying a copy of the thumbnail from the card's position to the detail media's position while the panel's clip path grows from the card's rectangle to full size. The real image or clip is revealed when it lands, and clips start playing muted and looping at that moment. Closing runs the same thing in reverse. With reduced motion turned on, both become a short fade.

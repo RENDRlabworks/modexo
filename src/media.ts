@@ -110,6 +110,33 @@ export function readClip(file: Blob): Promise<ClipInfo> {
   })
 }
 
+/** A still from early in a clip, as a PNG, for clips saved without a screenshot. */
+export function posterFrom(clip: Blob): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(clip)
+    const video = document.createElement('video')
+    video.muted = true
+    video.preload = 'auto'
+    const fail = () => {
+      URL.revokeObjectURL(url)
+      reject(new Error('Could not read a frame from this clip.'))
+    }
+    video.onerror = fail
+    video.onloadeddata = () => {
+      video.onseeked = () => {
+        const c = document.createElement('canvas')
+        c.width = video.videoWidth
+        c.height = video.videoHeight
+        c.getContext('2d')!.drawImage(video, 0, 0)
+        URL.revokeObjectURL(url)
+        c.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not read a frame from this clip.'))), 'image/png')
+      }
+      video.currentTime = 0.05
+    }
+    video.src = url
+  })
+}
+
 const urls = new WeakMap<Blob, string>()
 
 /** One stable object URL per Blob instance. */
