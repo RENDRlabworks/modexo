@@ -2,17 +2,21 @@ import { memo, useState } from 'react'
 import type { Entry } from '../types'
 import { blobUrl, cardRatio, domainOf, thumbPosition } from '../media'
 import { typeLabel } from '../taxonomy'
+import type { Hit } from '../search'
 import { FilmIcon } from './Icons'
+import { Marked } from './Marked'
 
 interface Props {
   entry: Entry
   onOpen: (id: string) => void
   isNew?: boolean
+  /** Where a search matched, when the card itself doesn't show it. */
+  hit?: Hit | null
 }
 
 const finePointer = () => matchMedia('(hover: hover) and (pointer: fine)').matches
 
-export const Card = memo(function Card({ entry, onOpen, isNew }: Props) {
+export const Card = memo(function Card({ entry, onOpen, isNew, hit }: Props) {
   const domain = domainOf(entry.sourceUrl)
   const [playing, setPlaying] = useState(false)
   const ratio = cardRatio(entry.imageW, entry.imageH)
@@ -66,6 +70,16 @@ export const Card = memo(function Card({ entry, onOpen, isNew }: Props) {
         <span className="card-name">{entry.name || domain}</span>
         <span className="card-meta">{entry.type ? typeLabel(entry.type) : domain}</span>
       </div>
+      {hit && (
+        <div className="card-hit">
+          <span className="card-hit-where">{hit.label}</span>
+          {hit.snippet && (
+            <span className={`card-hit-text${hit.where === 'prompt' ? '' : ' is-code'}`}>
+              <Marked text={hit.snippet} term={hit.term} />
+            </span>
+          )}
+        </div>
+      )}
     </button>
   )
 })

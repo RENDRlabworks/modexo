@@ -4,7 +4,9 @@ import { MAX_CARD_RATIO, blobUrl, domainOf, formatSeconds, thumbPosition } from 
 import { langForFile } from '../highlight'
 import { licenseLabel, typeLabel } from '../taxonomy'
 import { entryBundle, installFor } from '../bundle'
+import type { Hit } from '../search'
 import { CodeBlock } from './CodeBlock'
+import { Marked } from './Marked'
 import { CopyButton } from './CopyButton'
 import { ExternalIcon, PencilIcon, PlusIcon, SparkleIcon, TrashIcon, XIcon } from './Icons'
 
@@ -14,6 +16,8 @@ const EASE = 'cubic-bezier(0.32, 0.72, 0, 1)'
 
 interface Props {
   entry: Entry
+  /** Where the current search matched: the detail opens there with the match marked. */
+  hit?: Hit | null
   closeSignal: number
   requestClose: () => void
   onClosed: (deleted: boolean) => void
@@ -84,6 +88,7 @@ const CARD_RADIUS = '10px'
 
 export function Detail({
   entry,
+  hit,
   closeSignal,
   requestClose,
   onClosed,
@@ -108,12 +113,18 @@ export function Detail({
   const closing = useRef(false)
   const [landed, setLanded] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const [fileIndex, setFileIndex] = useState(0)
+  // Opened from a search: start on the file or prompt that matched.
+  const [opened] = useState(() => hit ?? null)
+  const [fileIndex, setFileIndex] = useState(() => (opened?.where === 'file' ? opened.index : 0))
   const file = entry.files[Math.min(fileIndex, entry.files.length - 1)]
   const install = installFor(entry)
-  const [tab, setTab] = useState<DetailTab>(() =>
-    entry.files.length ? 'code' : entry.prompts.length ? 'prompts' : 'details',
-  )
+  const [tab, setTab] = useState<DetailTab>(() => {
+    if (opened?.where === 'prompt') return 'prompts'
+    if (opened?.where === 'reference') return 'reference'
+    if (opened) return 'code'
+    return entry.files.length ? 'code' : entry.prompts.length ? 'prompts' : 'details'
+  })
+  const mark = opened?.term
   const tabs: { id: DetailTab; label: string; count?: number }[] = [
     { id: 'code', label: 'Code', count: entry.files.length || undefined },
     { id: 'prompts', label: 'Prompts', count: entry.prompts.length || undefined },
@@ -399,6 +410,9 @@ export function Detail({
                             onClick={() => setFileIndex(i)}
                           >
                             {f.name || `File ${i + 1}`}
+                            {mark && f.content.toLowerCase().includes(mark) && (
+                              <span className="file-tab-hit" aria-label="Matches your search" />
+                            )}
                           </button>
                         ))}
                       </div>
@@ -409,6 +423,7 @@ export function Detail({
                       lang={langForFile(file)}
                       name={entry.files.length > 1 ? undefined : file.name}
                       onCopyError={onCopyError}
+                      mark={mark}
                     />
                     {install && (
                       <section className="detail-section">
@@ -436,7 +451,7 @@ export function Detail({
                   <ol className="prompt-list-view">
                     {entry.prompts.map((p, i) => (
                       <li key={i} className="prompt-card">
-                        <p>{p}</p>
+                        <p>{mark ? <Marked text={p} term={mark} /> : p}</p>
                         <CopyButton text={p} iconOnly ariaLabel={`Copy prompt ${i + 1}`} onError={onCopyError} />
                       </li>
                     ))}
@@ -451,10 +466,10 @@ export function Detail({
                 <div className="ref-blocks">
                   <p className="detail-note">Rendered HTML and computed CSS copied from the live site. Good for matching the look, not production source.</p>
                   {entry.reference.html && (
-                    <CodeBlock code={entry.reference.html} lang="xml" name="HTML" onCopyError={onCopyError} />
+                    <CodeBlock code={entry.reference.html} lang="xml" name="HTML" onCopyError={onCopyError} mark={mark} />
                   )}
                   {entry.reference.css && (
-                    <CodeBlock code={entry.reference.css} lang="css" name="CSS" onCopyError={onCopyError} />
+                    <CodeBlock code={entry.reference.css} lang="css" name="CSS" onCopyError={onCopyError} mark={mark} />
                   )}
                 </div>
               )}

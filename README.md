@@ -21,7 +21,8 @@ npm run build          # static site in dist/, host it anywhere
 - **Projects**: create one with New project, then add components from their detail view. A component can be in several projects and gets a note in each ("used on the pricing page"). Adding a component while a project is open puts it in that project. Deleting a project never deletes its components. A project's Export button saves just that project and its components as a `.modexo` file.
 - **Laptop shortcuts**: paste or drop a screenshot anywhere to start an entry, paste a link to start one with the link filled in, press `/` to search, and Cmd/Ctrl+Enter to save a form.
 - **Clips** must be 20 seconds or shorter. Longer files are rejected with a message; there is no trimming.
-- **Find**: search above the grid matches name, tags, source domain, type, tech and dependencies. On a laptop the sidebar's Type, Tech and Tags rows each open their list of filters; on a phone they are behind the Filters button. Picking several types widens the grid, picking several tech or tags narrows it. The slider above the grid sets the card size.
+- **Search**: the field above the grid searches everything: name, tags, source, type, tech, dependencies, code files, prompts and the saved reference. Best matches come first, and when a word was found somewhere the card doesn't show (a line of code, a prompt), the card says where and shows the line. Opening that card lands on the file or prompt with the match highlighted. Narrow a search with `type:hero`, `tech:gsap`, `#tag` (or `tag:`), `from:site`, `code:word`, `prompt:word`, `license:mit` and `has:clip` (also `code`, `prompts`, `reference`, `install`, `type`). Quote a phrase with `"..."` and leave a word out with `-word`, so `-has:type` lists components with no type yet. Focus the empty field to see these tips.
+- **Filters**: on a laptop the sidebar's Type, Tech and Tags rows each open their list of filters; on a phone they are behind the Filters button. Picking several types widens the grid, picking several tech or tags narrows it. The slider above the grid sets the card size.
 - **Sidebar**: press `F` to find a filter or project by name (arrow keys and Enter pick one). Cmd/Ctrl+\\ collapses the sidebar to an icon rail; hover an icon for its name. The block at the bottom shows whether this device syncs.
 - **Commands**: Cmd/Ctrl+K opens the command palette to jump to a component or project, filter by type, add, sync, export or import.
 - **Detail**: tap a card. On a laptop the screenshot sits on the left and the tabs (code, prompts, details, reference) on the right; on a phone they stack. Copy for AI copies the whole entry as one Markdown document: facts, prompts, install command, code and reference. Very tall full page captures scroll inside the preview.
@@ -67,6 +68,9 @@ Version 2 adds projects and the multi-file entry fields. Version 1 files still i
 | Path | What it does |
 | --- | --- |
 | `src/App.tsx` | State, filtering, commands, paste and drop, export and import |
+| `src/search.ts` | Search: query syntax, ranking and where each match was found |
+| `src/components/SearchTips.tsx` | Tips under the empty search field |
+| `src/components/Marked.tsx` | Text with search matches marked |
 | `src/components/Sidebar.tsx` | Laptop sidebar: find field, library, projects, filter levels, icon rail and tooltips |
 | `src/components/FilterGroups.tsx` | Filter types and the phone sheet's Type, Tech and Tags groups |
 | `src/components/TabBar.tsx` | Phone tab bar |
