@@ -201,3 +201,9 @@ export const TagIcon = (p: P) => (
     <circle cx="5.25" cy="5.25" r=".75" fill="currentColor" />
   </Svg>
 )
+export const ShieldIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M8 1.75 13 3.5v4.1c0 3.1-2.1 5.5-5 6.65C5.1 13.1 3 10.7 3 7.6V3.5z" />
+    <path d="m5.75 8 1.6 1.6 2.9-3.1" />
+  </Svg>
+)

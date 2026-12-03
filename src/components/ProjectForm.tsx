@@ -30,6 +30,9 @@ export function ProjectForm({ project, onSave, onDelete, onClose }: Props) {
   const linkValue = link.trim() ? normalizeUrl(link) : ''
   const linkError = link.trim() && !linkValue ? 'Enter a full web address, like acme.com' : ''
   const canSave = !!name.trim() && !linkError && !saving
+  const dirty =
+    !saving &&
+    (name !== (project?.name ?? '') || link !== (project?.link ?? '') || notes !== (project?.notes ?? ''))
 
   const save = async () => {
     if (!canSave) return
@@ -48,6 +51,7 @@ export function ProjectForm({ project, onSave, onDelete, onClose }: Props) {
       title={editing ? 'Edit project' : 'New project'}
       onClose={onClose}
       closing={closing}
+      dirty={dirty}
       footer={
         <>
           {editing && onDelete ? (

@@ -137,8 +137,3 @@ export function newId(): string {
   crypto.getRandomValues(bytes)
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
 }
-
-/** Ask the browser to keep our data even under storage pressure. */
-export function requestPersistence() {
-  navigator.storage?.persist?.().catch(() => {})
-}
