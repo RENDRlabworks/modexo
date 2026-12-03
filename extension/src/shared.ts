@@ -28,6 +28,12 @@ export interface CaptureInput {
   reference: Reference | null
 }
 
+/** A project in the Modexo app, as the app last shared it. */
+export interface ProjectRef {
+  id: string
+  name: string
+}
+
 /** A capture as kept in the inbox. */
 export interface StoredCapture extends Omit<CaptureInput, 'image' | 'clip'> {
   id: string
@@ -36,6 +42,8 @@ export interface StoredCapture extends Omit<CaptureInput, 'image' | 'clip'> {
   clip: Blob | null
   /** Small JPEG data URL for lists. */
   thumb: string
+  /** The project picked in the toolbar menu when this was captured. Missing on older captures. */
+  project?: ProjectRef | null
 }
 
 export interface CaptureSummary {
@@ -48,6 +56,7 @@ export interface CaptureSummary {
   thumb: string
   files: number
   hasClip: boolean
+  project: ProjectRef | null
 }
 
 /** A region of the page in CSS pixels, relative to the viewport. */
@@ -75,6 +84,24 @@ export interface Settings {
 
 export const DEFAULT_SETTINGS: Settings = { appUrl: 'https://modexo.dev', reviewNow: false }
 
+/**
+ * Projects come from the Modexo app each time it opens with the extension installed. The toolbar menu's
+ * "Save to" choice is remembered until changed, so captures keep going to the last project picked.
+ */
+export async function getProjects(): Promise<{ projects: ProjectRef[]; target: string }> {
+  const s = await chrome.storage.local.get(['projects', 'target'])
+  const projects = Array.isArray(s.projects)
+    ? s.projects.filter((p): p is ProjectRef => !!p && typeof p.id === 'string' && typeof p.name === 'string')
+    : []
+  return { projects, target: typeof s.target === 'string' ? s.target : '' }
+}
+
+/** The project new captures go to, or null for the library alone. */
+export async function getTarget(): Promise<ProjectRef | null> {
+  const { projects, target } = await getProjects()
+  return projects.find((p) => p.id === target) ?? null
+}
+
 export async function getSettings(): Promise<Settings> {
   const s = await chrome.storage.local.get(['appUrl', 'reviewNow'])
   return {
@@ -97,6 +124,8 @@ export type ToBackground =
   | { type: 'inbox-get'; id: string }
   | { type: 'inbox-remove'; id: string }
   | { type: 'inbox-count' }
+  /** The app's projects, relayed by the bridge. */
+  | { type: 'projects'; projects: ProjectRef[] }
   | { type: 'status' }
   /** From the offscreen recorder. */
   | { type: 'clip-done'; tabId: number; id: string; count: number }
@@ -105,7 +134,7 @@ export type ToBackground =
 /** Messages sent to the capture script in a tab. */
 export type ToTab =
   | { type: 'mode'; mode: Mode }
-  | { type: 'clip-saved'; id: string; count: number }
+  | { type: 'clip-saved'; id: string; count: number; project?: string }
   | { type: 'clip-failed'; error: string }
   | { type: 'review'; id: string }
 

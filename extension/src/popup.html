@@ -18,6 +18,10 @@
       <span>Recording a clip</span>
       <button id="stop" class="stop">Stop</button>
     </div>
+    <label id="target-row" class="target" hidden>
+      <span>Save to</span>
+      <select id="target" aria-label="Save captures to"><option value="">Library</option></select>
+    </label>
     <nav id="modes">
       <button data-mode="area"><b>Screenshot an area</b><small>Drag over what you want</small><kbd data-cmd="capture-area"></kbd></button>
       <button data-mode="element"><b>Pick an element</b><small>Screenshot plus its HTML and CSS</small><kbd data-cmd="capture-element"></kbd></button>

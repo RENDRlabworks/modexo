@@ -40,6 +40,7 @@ window.addEventListener('message', async (ev) => {
         clip: typeof c.clip === 'string' && c.clip ? dataUrlToBlob(c.clip) : null,
       })
     } else if (d.type === 'remove') reply(true, await ask({ type: 'inbox-remove', id: String(d.captureId) }))
+    else if (d.type === 'projects') reply(true, await ask({ type: 'projects', projects: Array.isArray(d.projects) ? d.projects : [] }))
     else reply(false, undefined, 'Unknown request.')
   } catch (err) {
     reply(false, undefined, (err as Error).message)

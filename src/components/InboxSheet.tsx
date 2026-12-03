@@ -48,6 +48,7 @@ export function InboxSheet({ items, onReview, onDiscard, onClose }: Props) {
                   <span className="inbox-text">
                     <span className="inbox-name">{c.name || cleanTitle(c.title) || domainOf(c.url)}</span>
                     <span className="inbox-meta">
+                      {c.project && <span className="inbox-project">{c.project.name}</span>}
                       {domainOf(c.url)} · {detail} · {ago(c.createdAt)}
                     </span>
                   </span>

@@ -2073,6 +2073,15 @@ mark {
   font-size: 12px;
   color: var(--fg-subtle);
 }
+.inbox-project {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent-tint);
+  color: var(--accent-text);
+  font-weight: 500;
+}
 
 /* Duplicate warning in the add form */
 .dup-warn {

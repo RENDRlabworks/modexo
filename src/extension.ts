@@ -8,6 +8,12 @@ import type { CodeFile, Reference } from './types'
 
 export type CaptureKind = 'area' | 'element' | 'code' | 'clip' | 'video'
 
+/** A project as the extension knows it: enough to offer it in the toolbar menu. */
+export interface ProjectRef {
+  id: string
+  name: string
+}
+
 /** One inbox item, without its media, for listing. */
 export interface CaptureSummary {
   id: string
@@ -20,6 +26,8 @@ export interface CaptureSummary {
   thumb: string
   files: number
   hasClip: boolean
+  /** The project picked in the extension when this was captured. Missing from older extensions. */
+  project?: ProjectRef | null
 }
 
 export interface Capture {
@@ -35,6 +43,7 @@ export interface Capture {
   installCommand: string
   dependencies: string[]
   reference: Reference | null
+  project?: ProjectRef | null
 }
 
 const APP = 'modexo-app'
@@ -114,6 +123,8 @@ function request<T>(type: string, payload: Record<string, unknown> = {}, timeout
 export const listInbox = () => request<CaptureSummary[]>('list')
 export const getCapture = (id: string) => request<Capture>('get', { captureId: id }, 120000)
 export const removeCapture = (id: string) => request<void>('remove', { captureId: id })
+/** Shares the project list so the extension can offer "Save to" a project. Older extensions ignore it. */
+export const shareProjects = (projects: ProjectRef[]) => request<void>('projects', { projects }, 5000)
 
 const KIND_LABEL: Record<CaptureKind, string> = {
   area: 'Screenshot',

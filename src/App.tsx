@@ -53,9 +53,9 @@ import { ruleFill } from './autofill'
 
 type SheetState =
   /** captureId: the extension inbox item this form came from, removed from the inbox once saved. */
-  | { mode: 'add'; draft?: Draft; captureId?: string }
+  | { mode: 'add'; draft?: Draft; captureId?: string; projectId?: string }
   /** merge: captured parts being added to this entry. */
-  | { mode: 'edit'; id: string; merge?: MergeParts; captureId?: string }
+  | { mode: 'edit'; id: string; merge?: MergeParts; captureId?: string; projectId?: string }
   | { mode: 'inbox' }
   | { mode: 'signin' }
   /** New project when id is missing. addEntryId puts that entry in the new project. */
@@ -459,6 +459,8 @@ export default function App() {
         setSheet({
           mode: 'add',
           captureId: id,
+          // Picked under "Save to" in the extension.
+          projectId: c.project?.id,
           draft: {
             image: c.image ?? undefined,
             clip: c.clip ?? undefined,
@@ -500,6 +502,14 @@ export default function App() {
       off()
     }
   }, [refreshInbox, reviewCapture])
+
+  // The extension offers the projects under "Save to", so it hears about them whenever they change.
+  const projectKey = projects.map((p) => `${p.id}\u0000${p.name}`).join('\u0001')
+  useEffect(() => {
+    if (!extVersion) return
+    const list = state.current.projects.map((p) => ({ id: p.id, name: p.name || 'Untitled project' }))
+    ext.shareProjects(list).catch(() => {})
+  }, [extVersion, projectKey])
 
   const settleCapture = useCallback(
     (id: string | undefined) => {
@@ -569,7 +579,7 @@ export default function App() {
   )
 
   const saveEntry = useCallback(
-    async (input: Entry) => {
+    async (input: Entry, intoId?: string) => {
       // Keep upload paths for media that did not change, so sync does not upload it again.
       const prev = (state.current.entries ?? []).find((e) => e.id === input.id)
       const entry: Entry = {
@@ -586,8 +596,9 @@ export default function App() {
         const cur = list ?? []
         return cur.some((e) => e.id === entry.id) ? cur.map((e) => (e.id === entry.id ? entry : e)) : [entry, ...cur]
       })
-      // Adding while looking at a project puts the new component in that project too.
-      const into = added && project ? project : undefined
+      // A project picked in the extension, else the project open while adding, gets the component too.
+      const picked = intoId ? state.current.projects.find((p) => p.id === intoId) : undefined
+      const into = picked ?? (added && project ? project : undefined)
       if (into) await addToProject(into.id, entry.id)
       if (added) {
         if (!passes(entry)) {
@@ -598,7 +609,15 @@ export default function App() {
         setTimeout(() => setFreshId((f) => (f === entry.id ? null : f)), 1400)
         window.scrollTo({ top: 0, behavior: 'smooth' })
       }
-      toast(into ? `Added to library and ${into.name}` : added ? 'Added to library' : 'Changes saved')
+      toast(
+        into
+          ? added
+            ? `Added to library and ${into.name}`
+            : `Saved and added to ${into.name}`
+          : added
+            ? 'Added to library'
+            : 'Changes saved',
+      )
       requestSync()
     },
     [passes, toast, sync, project, addToProject],
@@ -1472,12 +1491,18 @@ export default function App() {
           merge={sheet.mode === 'edit' ? sheet.merge : undefined}
           entries={entries ?? []}
           onAddToExisting={(id, merge) =>
-            setSheet({ mode: 'edit', id, merge, captureId: sheet.mode === 'add' ? sheet.captureId : undefined })
+            setSheet({
+              mode: 'edit',
+              id,
+              merge,
+              captureId: sheet.mode === 'add' ? sheet.captureId : undefined,
+              projectId: sheet.mode === 'add' ? sheet.projectId : undefined,
+            })
           }
           allTags={allTags}
           allTech={allTech}
           onSave={async (e) => {
-            await saveEntry(e)
+            await saveEntry(e, sheet.mode === 'add' || sheet.mode === 'edit' ? sheet.projectId : undefined)
             settleCapture(sheet.mode === 'add' || sheet.mode === 'edit' ? sheet.captureId : undefined)
           }}
           onClose={() => setSheet(null)}

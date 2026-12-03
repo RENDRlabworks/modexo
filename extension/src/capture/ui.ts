@@ -146,8 +146,9 @@ export function toast(
   if (!opts.stay) toastTimer = window.setTimeout(() => node.remove(), 7000)
 }
 
-export function savedToast(id: string, what: string) {
-  toast(`${what} saved to your Modexo inbox`, {
+export function savedToast(id: string, what: string, project = '') {
+  toast(project ? `${what} saved for ${project}` : `${what} saved to your Modexo inbox`, {
+    sub: project ? 'It waits in your Modexo inbox' : undefined,
     action: { label: 'Review', run: () => send({ type: 'open-app', review: id }).catch((e) => toast(e.message, { error: true })) },
   })
 }
