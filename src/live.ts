@@ -1,0 +1,344 @@
+import type { CodeFile } from './types'
+
+/**
+ * Live preview: turns an entry's saved code into a page that renders the component, run in a
+ * sandboxed iframe (scripts only, no same-origin), so captured code can never reach the library.
+ *
+ * TSX and JSX are transpiled here with Sucrase. npm packages load from esm.sh at view time, with
+ * React pinned through an import map so every package shares one copy. Tailwind classes work through
+ * Tailwind's browser build. Common docs-site imports that are never shown as code, like `cn` from
+ * `@/lib/utils` and `next/image`, get small stand-ins.
+ */
+
+export const CDN = 'https://esm.sh'
+export const TAILWIND = 'https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4'
+const REACT = '19.1.0'
+
+type Kind = 'module' | 'css' | 'config' | 'html' | 'other'
+
+const extOf = (name: string) => /\.(\w+)$/.exec(name)?.[1]?.toLowerCase() ?? ''
+const baseOf = (name: string) => (name.split('/').pop() ?? '').replace(/\.\w+$/, '').toLowerCase()
+
+function kindOf(f: CodeFile): Kind {
+  const ext = extOf(f.name)
+  const lang = f.lang
+  if (/tailwind\.config/i.test(f.name)) return 'config'
+  if (ext === 'css' || lang === 'css') return 'css'
+  if (ext === 'html' || (!ext && lang === 'xml' && /^\s*</.test(f.content) && !/\bexport\b/.test(f.content))) return 'html'
+  const script = ['tsx', 'jsx', 'ts', 'js', 'mjs'].includes(ext) || (!ext && ['typescript', 'javascript', ''].includes(lang))
+  if (!script) return 'other'
+  if (/(module\.exports\s*=|export\s+default)\s*(\{|config)[\s\S]*\btheme\s*:/.test(f.content) && !/<[A-Za-z]/.test(f.content)) return 'config'
+  return 'module'
+}
+
+/** A usage snippet: bare JSX with no imports or exports, like `<Button>Go</Button>`. */
+const isFragment = (code: string) => /^\s*</.test(code) && !/^\s*(import|export)\b/m.test(code)
+
+/** Names a module exports, from its source. Good enough to match imports to saved files. */
+function exportsOf(code: string): string[] {
+  const out = new Set<string>()
+  for (const m of code.matchAll(/export\s+(?:default\s+)?(?:async\s+)?(?:function\*?|const|let|var|class)\s+([A-Za-z_$][\w$]*)/g)) out.add(m[1])
+  for (const m of code.matchAll(/export\s*\{([^}]*)\}/g))
+    for (const part of m[1].split(',')) {
+      const name = part.trim().split(/\s+as\s+/).pop()?.trim()
+      if (name) out.add(name)
+    }
+  return [...out]
+}
+
+/** Can this entry run live? True when it has a component module or an HTML page. */
+export function canRunLive(files: CodeFile[]): boolean {
+  return files.some((f) => {
+    const k = kindOf(f)
+    if (k === 'html') return true
+    if (k !== 'module') return false
+    return isFragment(f.content) || /\bexport\b/.test(f.content)
+  })
+}
+
+export class LiveError extends Error {}
+
+interface Mod {
+  id: string
+  file: CodeFile
+  code: string
+  exports: string[]
+  imports: Set<string>
+}
+
+const SHIMS: Record<string, string> = {
+  'modexo-shim/utils': `import { clsx } from "clsx"; import { twMerge } from "tailwind-merge";
+export function cn(...inputs) { return twMerge(clsx(inputs)) }`,
+  'modexo-shim/next-image': `import { jsx } from "react/jsx-runtime";
+export default function Image({ src, alt = "", fill, priority, quality, placeholder, blurDataURL, loader, unoptimized, style, ...rest }) {
+  const s = typeof src === "object" && src ? src.src : src
+  return jsx("img", { src: s, alt, style: fill ? { position: "absolute", inset: 0, width: "100%", height: "100%", ...style } : style, ...rest })
+}`,
+  'modexo-shim/next-link': `import { jsx } from "react/jsx-runtime";
+export default function Link({ href, prefetch, replace, scroll, shallow, passHref, legacyBehavior, ...rest }) {
+  return jsx("a", { href: typeof href === "object" && href ? href.pathname ?? "#" : href, ...rest })
+}`,
+  'modexo-shim/next-navigation': `export const useRouter = () => ({ push() {}, replace() {}, back() {}, forward() {}, refresh() {}, prefetch() {} })
+export const usePathname = () => "/"
+export const useSearchParams = () => new URLSearchParams()
+export const useParams = () => ({})
+export const redirect = () => {}
+export const notFound = () => {}`,
+  'modexo-shim/next-dynamic': `import { lazy, Suspense, createElement } from "react";
+export default function dynamic(load) { const C = lazy(() => load().then((m) => ("default" in m ? m : { default: m }))); return (p) => createElement(Suspense, { fallback: null }, createElement(C, p)) }`,
+  'modexo-shim/next-font': `const font = () => ({ className: "", variable: "", style: {} });
+export default new Proxy({}, { get: () => font });
+export const Inter = font, Geist = font, Geist_Mono = font, Roboto = font, Poppins = font, Manrope = font;`,
+  'modexo-shim/empty': `export default {}`,
+}
+
+const NEXT: Record<string, string> = {
+  'next/image': 'modexo-shim/next-image',
+  'next/legacy/image': 'modexo-shim/next-image',
+  'next/link': 'modexo-shim/next-link',
+  'next/navigation': 'modexo-shim/next-navigation',
+  'next/router': 'modexo-shim/next-navigation',
+  'next/dynamic': 'modexo-shim/next-dynamic',
+  'next/font/google': 'modexo-shim/next-font',
+  'next/font/local': 'modexo-shim/next-font',
+}
+
+const isLocal = (s: string) => /^(\.{1,2}\/|@\/|~\/|\/)/.test(s) || /^(components|lib|hooks|utils|app|src)\//.test(s)
+const isReact = (s: string) => /^react(\/|$)/.test(s) || s === 'react-dom' || s === 'react-dom/client'
+
+/** `import X, { A, B as C } from` → names wanted from the module: default, A, B. */
+function importedNames(clause: string): string[] {
+  const names: string[] = []
+  const braces = /\{([^}]*)\}/.exec(clause)
+  if (braces) for (const p of braces[1].split(',')) {
+    const n = p.trim().split(/\s+as\s+/)[0]?.trim()
+    if (n) names.push(n)
+  }
+  if (/^\s*[A-Za-z_$]/.test(clause.replace(/\{[^}]*\}/, '').replace(/\*\s*as\s+\w+/, ''))) names.push('default')
+  return names
+}
+
+const IMPORT_RE = /(\bimport\s*([\w$*{}\s,]*?)\s*from\s*|\bexport\s*[\w$*{}\s,]*?\s*from\s*|\bimport\s*\(\s*|\bimport\s*)(['"])([^'"\n]+)\3/g
+
+/** The page to load in the sandbox. Throws LiveError when the code can't be put together. */
+export async function buildLive(files: CodeFile[], dark: boolean): Promise<string> {
+  const html = files.filter((f) => kindOf(f) === 'html')
+  const css = files.filter((f) => kindOf(f) === 'css').map((f) => f.content)
+  const configs = files.filter((f) => kindOf(f) === 'config').map((f) => f.content)
+  const sources = files.filter((f) => kindOf(f) === 'module')
+  if (!sources.length && html.length) return htmlPage(html[0].content, css, files, dark)
+  if (!sources.length) throw new LiveError('No component code to run.')
+
+  const { transform } = await import('sucrase')
+  const mods: Mod[] = sources.map((file, i) => ({ id: `modexo-local/${i}`, file, code: file.content, exports: exportsOf(file.content), imports: new Set() }))
+
+  // A bare usage snippet becomes a component that imports what it uses from the other files.
+  for (const m of mods) {
+    if (!isFragment(m.code)) continue
+    const used = [...new Set([...m.code.matchAll(/<([A-Z][\w$]*)/g)].map((x) => x[1]))]
+    const lines = used.flatMap((name) => {
+      const from = mods.find((o) => o !== m && o.exports.includes(name))
+      return from ? [`import { ${name} } from "${from.id}"`] : []
+    })
+    m.code = `${lines.join('\n')}\nexport default function Usage() {\n  return (<>\n${m.code}\n</>)\n}\n`
+    m.exports = ['Usage']
+  }
+
+  const resolveLocal = (spec: string, names: string[], self: Mod): string => {
+    if (/\.(css|scss|sass|less)$/.test(spec)) return 'modexo-shim/empty'
+    const base = baseOf(spec)
+    const byName = mods.find((o) => o !== self && o.file.name && baseOf(o.file.name) === base)
+    if (byName) return byName.id
+    const wanted = names.filter((n) => n !== 'default')
+    const byExport = wanted.length ? mods.find((o) => o !== self && wanted.every((n) => o.exports.includes(n))) : undefined
+    if (byExport) return byExport.id
+    if (base === 'utils' || base === 'cn') return 'modexo-shim/utils'
+    // A lone unnamed component file is very likely the one a demo imports.
+    const others = mods.filter((o) => o !== self && !o.file.name && !isFragment(o.file.content))
+    if (others.length === 1 && wanted.length && others[0].exports.some((e) => wanted.includes(e) || e === 'default')) return others[0].id
+    throw new LiveError(`It imports ${spec}, which isn't saved with this component. Add that file's code to run it live.`)
+  }
+
+  const bare = (spec: string) => {
+    if (NEXT[spec]) return NEXT[spec]
+    if (isReact(spec)) return spec
+    if (/\.(css|scss|sass|less)$/.test(spec)) return 'modexo-shim/empty'
+    return `${CDN}/${spec}?external=react,react-dom`
+  }
+
+  for (const m of mods) {
+    const ts = ['ts', 'tsx'].includes(extOf(m.file.name)) || m.file.lang === 'typescript' || /:\s*(React\.|string|number|boolean)|interface\s+\w+|type\s+\w+\s*=/.test(m.code)
+    let out: string
+    try {
+      out = transform(m.code, {
+        transforms: ts ? ['typescript', 'jsx'] : ['jsx'],
+        jsxRuntime: 'automatic',
+        production: true,
+        disableESTransforms: true,
+        filePath: m.file.name || 'component.tsx',
+      }).code
+    } catch (err) {
+      throw new LiveError(`${m.file.name || 'The code'} doesn't compile: ${(err as Error).message}`)
+    }
+    m.code = out.replace(IMPORT_RE, (all, head: string, clause: string | undefined, q: string, spec: string) => {
+      const to = /^modexo-(local|shim)\//.test(spec) ? spec : isLocal(spec) ? resolveLocal(spec, importedNames(clause ?? ''), m) : bare(spec)
+      if (to.startsWith('modexo-local/')) m.imports.add(to)
+      return to === spec ? all : `${head}${q}${to}${q}`
+    })
+  }
+
+  // The entry is the file nothing else imports, preferring a demo or usage file.
+  const imported = new Set(mods.flatMap((m) => [...m.imports]))
+  const roots = mods.filter((m) => !imported.has(m.id))
+  const demo = (m: Mod) => /demo|example|usage|preview/i.test(m.file.name) || m.exports.includes('Usage')
+  const entry = roots.find((m) => m.imports.size && demo(m)) ?? roots.find((m) => m.imports.size) ?? roots.find(demo) ?? roots[0] ?? mods[0]
+
+  const imports: Record<string, string> = {
+    react: `${CDN}/react@${REACT}`,
+    'react/': `${CDN}/react@${REACT}/`,
+    'react-dom': `${CDN}/react-dom@${REACT}?external=react`,
+    'react-dom/client': `${CDN}/react-dom@${REACT}/client?external=react`,
+    clsx: `${CDN}/clsx`,
+    'tailwind-merge': `${CDN}/tailwind-merge`,
+  }
+  for (const [id, code] of Object.entries(SHIMS)) imports[id] = dataUrl(code)
+  for (const m of mods) imports[m.id] = dataUrl(m.code)
+  imports['modexo-entry'] = imports[entry.id]
+
+  return page({ imports, css, configs, dark })
+}
+
+const dataUrl = (code: string) => `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`
+const json = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c')
+
+/** shadcn/ui's default tokens, so components that use bg-background, text-muted-foreground and the like look right. */
+const TOKENS = `
+@custom-variant dark (&:where(.dark, .dark *));
+:root { --radius: 0.625rem; --background: oklch(1 0 0); --foreground: oklch(0.145 0 0); --card: oklch(1 0 0); --card-foreground: oklch(0.145 0 0); --popover: oklch(1 0 0); --popover-foreground: oklch(0.145 0 0); --primary: oklch(0.205 0 0); --primary-foreground: oklch(0.985 0 0); --secondary: oklch(0.97 0 0); --secondary-foreground: oklch(0.205 0 0); --muted: oklch(0.97 0 0); --muted-foreground: oklch(0.556 0 0); --accent: oklch(0.97 0 0); --accent-foreground: oklch(0.205 0 0); --destructive: oklch(0.577 0.245 27.325); --border: oklch(0.922 0 0); --input: oklch(0.922 0 0); --ring: oklch(0.708 0 0); }
+.dark { --background: oklch(0.145 0 0); --foreground: oklch(0.985 0 0); --card: oklch(0.205 0 0); --card-foreground: oklch(0.985 0 0); --popover: oklch(0.205 0 0); --popover-foreground: oklch(0.985 0 0); --primary: oklch(0.922 0 0); --primary-foreground: oklch(0.205 0 0); --secondary: oklch(0.269 0 0); --secondary-foreground: oklch(0.985 0 0); --muted: oklch(0.269 0 0); --muted-foreground: oklch(0.708 0 0); --accent: oklch(0.269 0 0); --accent-foreground: oklch(0.985 0 0); --destructive: oklch(0.704 0.191 22.216); --border: oklch(1 0 0 / 10%); --input: oklch(1 0 0 / 15%); --ring: oklch(0.556 0 0); }
+@theme inline { --color-background: var(--background); --color-foreground: var(--foreground); --color-card: var(--card); --color-card-foreground: var(--card-foreground); --color-popover: var(--popover); --color-popover-foreground: var(--popover-foreground); --color-primary: var(--primary); --color-primary-foreground: var(--primary-foreground); --color-secondary: var(--secondary); --color-secondary-foreground: var(--secondary-foreground); --color-muted: var(--muted); --color-muted-foreground: var(--muted-foreground); --color-accent: var(--accent); --color-accent-foreground: var(--accent-foreground); --color-destructive: var(--destructive); --color-border: var(--border); --color-input: var(--input); --color-ring: var(--ring); --radius-sm: calc(var(--radius) - 4px); --radius-md: calc(var(--radius) - 2px); --radius-lg: var(--radius); --radius-xl: calc(var(--radius) + 4px); }
+@layer base { * { border-color: var(--color-border); } }
+html, body { margin: 0; min-height: 100%; }
+body { min-height: 100vh; display: grid; place-items: center; padding: 24px; box-sizing: border-box; background: var(--background); color: var(--foreground); font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+#root { display: contents; }
+`
+
+/** Saved CSS, minus the v3 directives and imports the browser build doesn't take. */
+const cleanCss = (c: string) => c.replace(/^\s*@tailwind\s+[\w-]+;?\s*$/gm, '').replace(/^\s*@import\s+["']tailwindcss[^;]*;?\s*$/gm, '')
+
+/**
+ * Runs before Tailwind loads: turns keyframes and animations from a saved tailwind.config into
+ * Tailwind 4 theme CSS, so classes like animate-shimmer work. Config snippets are often partial,
+ * so a bare `theme: {...}` or `keyframes: {...}` is tried wrapped too.
+ */
+const CONFIG_SCRIPT = `
+(function () {
+  var sources = JSON.parse(document.getElementById("modexo-configs").textContent);
+  var kebab = function (s) { return s.replace(/[A-Z]/g, function (c) { return "-" + c.toLowerCase(); }); };
+  var css = "";
+  sources.forEach(function (src) {
+    var body = src.replace(/^\\s*import[^\\n]*$/gm, "").replace(/export\\s+default\\s+/, "module.exports = ").replace(/\\bsatisfies\\s+\\w+/g, "").replace(/\\}\\s*as\\s+\\w+/g, "}");
+    var tries = [body, "module.exports = {" + body + "}", "module.exports = { theme: { extend: {" + body + "} } }"];
+    var cfg = null;
+    for (var i = 0; i < tries.length && !cfg; i++) {
+      try {
+        var module = { exports: {} };
+        new Function("module", "exports", "require", tries[i])(module, module.exports, function () { return function () { return {}; }; });
+        cfg = module.exports && (module.exports.default || module.exports);
+      } catch (e) {}
+    }
+    if (!cfg) return;
+    var theme = cfg.theme || cfg;
+    var ext = (theme.extend || theme);
+    var kf = Object.assign({}, theme.keyframes, ext.keyframes);
+    var an = Object.assign({}, theme.animation, ext.animation);
+    var vars = "";
+    Object.keys(an).forEach(function (k) { vars += "--animate-" + k + ": " + an[k] + ";"; });
+    Object.keys(kf).forEach(function (k) {
+      var steps = "";
+      Object.keys(kf[k]).forEach(function (at) {
+        var decl = "";
+        Object.keys(kf[k][at]).forEach(function (p) { decl += kebab(p) + ":" + kf[k][at][p] + ";"; });
+        steps += at + "{" + decl + "}";
+      });
+      vars += "@keyframes " + k + "{" + steps + "}";
+    });
+    if (vars) css += "@theme {" + vars + "}";
+  });
+  if (!css) return;
+  var s = document.createElement("style");
+  s.type = "text/tailwindcss";
+  s.textContent = css;
+  document.head.appendChild(s);
+})();
+`
+
+/** Reports to the app: ready once the component has rendered and styles have settled, or the error. */
+const REPORT = `
+window.__modexoSent = false;
+window.__modexoReport = function (type, message) {
+  if (window.__modexoSent) return;
+  window.__modexoSent = true;
+  parent.postMessage({ modexoLive: type, message: message ? String(message).slice(0, 400) : "" }, "*");
+};
+window.addEventListener("keydown", function (e) { if (e.key === "Escape") parent.postMessage({ modexoLive: "escape" }, "*"); });
+window.addEventListener("error", function (e) { window.__modexoReport("error", e.message || "The component crashed."); });
+window.addEventListener("unhandledrejection", function (e) { window.__modexoReport("error", (e.reason && e.reason.message) || e.reason || "The component crashed."); });
+`
+
+const BOOT = `
+const fail = (e) => window.__modexoReport("error", (e && e.message) || e);
+try {
+  const [React, { createRoot }, M] = await Promise.all([import("react"), import("react-dom/client"), import("modexo-entry")]);
+  const pick = () => {
+    if (typeof M.default === "function" || (M.default && typeof M.default === "object" && M.default.$$typeof)) return M.default;
+    const named = Object.keys(M).filter((k) => /^[A-Z]/.test(k) && (typeof M[k] === "function" || (M[k] && M[k].$$typeof)));
+    return named.find((k) => /demo|example|usage|preview/i.test(k)) ? M[named.find((k) => /demo|example|usage|preview/i.test(k))] : M[named[0]];
+  };
+  const C = pick();
+  if (!C) throw new Error("No component is exported from the saved code.");
+  class Boundary extends React.Component {
+    constructor(p) { super(p); this.state = { error: null }; }
+    static getDerivedStateFromError(error) { return { error }; }
+    componentDidCatch(error) { fail(error); }
+    render() { return this.state.error ? null : this.props.children; }
+  }
+  createRoot(document.getElementById("root")).render(React.createElement(Boundary, null, React.createElement(C)));
+  setTimeout(() => window.__modexoReport("ready"), 250);
+} catch (e) { fail(e); }
+`
+
+function page({ imports, css, configs, dark }: { imports: Record<string, string>; css: string[]; configs: string[]; dark: boolean }) {
+  return `<!doctype html>
+<html class="${dark ? 'dark' : ''}" style="color-scheme: ${dark ? 'dark' : 'light'}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script>${REPORT}</script>
+<script type="importmap">${json({ imports })}</script>
+<style type="text/tailwindcss">${TOKENS}
+${css.map(cleanCss).join('\n')}</style>
+<script type="application/json" id="modexo-configs">${json(configs)}</script>
+<script>${CONFIG_SCRIPT}</script>
+<script src="${TAILWIND}" onerror="window.__modexoReport('error', 'Tailwind did not load. Check your connection.')"></script>
+</head>
+<body><div id="root"></div>
+<script type="module">${BOOT}</script>
+</body>
+</html>`
+}
+
+/** A saved HTML page, with any saved CSS and scripts added. */
+function htmlPage(html: string, css: string[], files: CodeFile[], dark: boolean) {
+  const js = files.filter((f) => extOf(f.name) === 'js' || (!f.name && f.lang === 'javascript')).map((f) => f.content)
+  const head = `<script>${REPORT}window.addEventListener("load", function () { setTimeout(function () { window.__modexoReport("ready"); }, 150); });</script>
+<style>${css.join('\n')}</style>`
+  const tail = js.map((c) => `<script>${c.replace(/<\/script/gi, '<\\/script')}</script>`).join('\n')
+  const full = /<html[\s>]/i.test(html)
+  if (full) {
+    const withHead = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (h) => `${h}${head}`) : html.replace(/<html[^>]*>/i, (h) => `${h}<head>${head}</head>`)
+    return /<\/body>/i.test(withHead) ? withHead.replace(/<\/body>/i, `${tail}</body>`) : withHead + tail
+  }
+  return `<!doctype html><html style="color-scheme: ${dark ? 'dark' : 'light'}"><head><meta charset="utf-8">${head}
+<style>body { margin: 0; min-height: 100vh; display: grid; place-items: center; }</style></head><body>${html}${tail}</body></html>`
+}
