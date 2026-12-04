@@ -31,9 +31,10 @@ export async function readImage(file: Blob): Promise<ImageInfo> {
     const w = img.naturalWidth
     const h = img.naturalHeight
     if (!w || !h) throw new Error('This image has no size.')
-    // Uncropped thumbnails for the masonry grid: wide enough for a large column on a 2x screen,
-    // and capped in height because very tall screenshots are cropped to the top in the grid.
-    const scale = Math.min(1, 960 / w, 2600 / h)
+    // Uncropped thumbnails for the grid. Cards crop to a fixed 4:3, so the short side has to be big
+    // enough for a large card on a 2x screen: 960 wide or 720 tall, whichever needs more pixels.
+    // Height and width are capped because the crop never shows much past the card's own shape.
+    const scale = Math.min(1, Math.max(960 / w, 720 / h), 2600 / h, 2880 / w)
     const tw = Math.max(1, Math.round(w * scale))
     const th = Math.max(1, Math.round(h * scale))
     const canvas = document.createElement('canvas')
@@ -149,17 +150,15 @@ export function blobUrl(blob: Blob): string {
   return u
 }
 
-/** Tallest shape a grid card shows, as height over width. Taller screenshots crop from the top. */
+/** Screenshots taller than this (height over width) scroll inside the detail view instead of shrinking. */
 export const MAX_CARD_RATIO = 2.2
 
-/** Aspect ratio (height over width) a card shows for a screenshot. */
-export function cardRatio(w: number, h: number) {
-  return Math.min(MAX_CARD_RATIO, Math.max(0.3, h / w || 0.75))
-}
+/** Every grid card shows its screenshot at this one shape (height over width, 4:3), cropped to fill. */
+export const CARD_RATIO = 3 / 4
 
-/** Tall screenshots crop from the top so the start of the component stays visible. */
+/** Screenshots taller than the card crop from the top so the start of the component stays visible. */
 export function thumbPosition(w: number, h: number) {
-  return h / w > MAX_CARD_RATIO ? '50% 0%' : '50% 50%'
+  return h / w > CARD_RATIO ? '50% 0%' : '50% 50%'
 }
 
 export function domainOf(url: string): string {

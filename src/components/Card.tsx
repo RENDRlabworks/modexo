@@ -1,6 +1,6 @@
 import { memo, useState } from 'react'
 import type { Entry } from '../types'
-import { blobUrl, cardRatio, domainOf, thumbPosition } from '../media'
+import { CARD_RATIO, blobUrl, domainOf, thumbPosition } from '../media'
 import { typeLabel } from '../taxonomy'
 import type { Hit } from '../search'
 import { FilmIcon } from './Icons'
@@ -19,7 +19,6 @@ const finePointer = () => matchMedia('(hover: hover) and (pointer: fine)').match
 export const Card = memo(function Card({ entry, onOpen, isNew, hit }: Props) {
   const domain = domainOf(entry.sourceUrl)
   const [playing, setPlaying] = useState(false)
-  const ratio = cardRatio(entry.imageW, entry.imageH)
   const preload = () => {
     const img = new Image()
     img.src = blobUrl(entry.image)
@@ -39,7 +38,7 @@ export const Card = memo(function Card({ entry, onOpen, isNew, hit }: Props) {
       onFocus={() => entry.clip && finePointer() && setPlaying(true)}
       onBlur={() => setPlaying(false)}
     >
-      <div className="card-thumb" style={{ aspectRatio: `1 / ${ratio}` }}>
+      <div className="card-thumb" style={{ aspectRatio: `1 / ${CARD_RATIO}` }}>
         <img
           src={blobUrl(entry.thumb)}
           alt=""
