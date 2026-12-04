@@ -2,7 +2,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } f
 import type { Entry, Project } from './types'
 import * as db from './db'
 import { downloadBlob, exportLibrary, merge, readLibrary } from './archive'
-import { cardRatio, domainOf, normalizeUrl } from './media'
+import { CARD_RATIO, domainOf, normalizeUrl } from './media'
 import { Card } from './components/Card'
 import { Detail } from './components/Detail'
 import { EntryForm } from './components/EntryForm'
@@ -114,7 +114,7 @@ function readSize(): number {
   return 260
 }
 
-const ratioOf = (e: Entry) => cardRatio(e.imageW, e.imageH)
+const ratioOf = () => CARD_RATIO
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 const RAIL_KEY = 'modexo:rail'
