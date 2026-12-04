@@ -25,11 +25,14 @@ function kindOf(f: CodeFile): Kind {
   if (/tailwind\.config/i.test(f.name)) return 'config'
   if (ext === 'css' || lang === 'css') return 'css'
   if (ext === 'html' || (!ext && lang === 'xml' && /^\s*</.test(f.content) && !/\bexport\b/.test(f.content))) return 'html'
-  const script = ['tsx', 'jsx', 'ts', 'js', 'mjs'].includes(ext) || (!ext && ['typescript', 'javascript', ''].includes(lang))
+  const script = ['tsx', 'jsx', 'ts', 'js', 'mjs'].includes(ext) || (!ext && ['typescript', 'javascript'].includes(lang)) || (!ext && !lang && looksLikeCode(f.content))
   if (!script) return 'other'
   if (/(module\.exports\s*=|export\s+default)\s*(\{|config)[\s\S]*\btheme\s*:/.test(f.content) && !/<[A-Za-z]/.test(f.content)) return 'config'
   return 'module'
 }
+
+/** Unlabeled text that reads as JavaScript or JSX rather than CSS, a shell command or prose. */
+const looksLikeCode = (code: string) => /^\s*(import|export)\b/m.test(code) || /^\s*</.test(code)
 
 /** A usage snippet: bare JSX with no imports or exports, like `<Button>Go</Button>`. */
 const isFragment = (code: string) => /^\s*</.test(code) && !/^\s*(import|export)\b/m.test(code)
@@ -60,7 +63,11 @@ export class LiveError extends Error {}
 
 interface Mod {
   id: string
+  /** The name the detail view shows on the file's tab. */
+  label: string
   file: CodeFile
+  /** Why it didn't compile, when it didn't. */
+  error?: string
   code: string
   exports: string[]
   imports: Set<string>
@@ -120,6 +127,31 @@ function importedNames(clause: string): string[] {
 
 const IMPORT_RE = /(\bimport\s*([\w$*{}\s,]*?)\s*from\s*|\bexport\s*[\w$*{}\s,]*?\s*from\s*|\bimport\s*\(\s*|\bimport\s*)(['"])([^'"\n]+)\3/g
 
+type Transform = typeof import('sucrase').transform
+
+/**
+ * Transpiles one file. Docs sites often label TypeScript as plain JavaScript, so TypeScript with JSX
+ * is tried first whatever the label says, then JSX alone, then TypeScript alone (for angle-bracket
+ * casts in .ts files). The first attempt's error is the one reported.
+ */
+function compile(transform: Transform, m: Mod): string {
+  const attempts: ('typescript' | 'jsx')[][] = extOf(m.file.name) === 'ts' ? [['typescript'], ['typescript', 'jsx']] : [['typescript', 'jsx'], ['jsx'], ['typescript']]
+  let first: Error | null = null
+  for (const transforms of attempts) {
+    try {
+      return transform(m.code, { transforms, jsxRuntime: 'automatic', production: true, disableESTransforms: true }).code
+    } catch (err) {
+      first ??= err as Error
+    }
+  }
+  const at = /\((\d+):(\d+)\)/.exec(first?.message ?? '')
+  const reason = (first?.message ?? '').replace(/^Error transforming[^:]*:\s*/, '').replace(/\s*\(\d+:\d+\)\s*$/, '')
+  if (!at) throw new LiveError(`${m.label} doesn't compile: ${reason}`)
+  const line = m.code.split('\n')[Number(at[1]) - 1]?.trim() ?? ''
+  const shown = line.length > 70 ? `${line.slice(0, 70)}…` : line
+  throw new LiveError(`${m.label} doesn't compile at line ${at[1]} (${reason})${shown ? `: ${shown}` : ''}`)
+}
+
 /** The page to load in the sandbox. Throws LiveError when the code can't be put together. */
 export async function buildLive(files: CodeFile[], dark: boolean): Promise<string> {
   const html = files.filter((f) => kindOf(f) === 'html')
@@ -130,7 +162,14 @@ export async function buildLive(files: CodeFile[], dark: boolean): Promise<strin
   if (!sources.length) throw new LiveError('No component code to run.')
 
   const { transform } = await import('sucrase')
-  const mods: Mod[] = sources.map((file, i) => ({ id: `modexo-local/${i}`, file, code: file.content, exports: exportsOf(file.content), imports: new Set() }))
+  const mods: Mod[] = sources.map((file, i) => ({
+    id: `modexo-local/${i}`,
+    label: file.name || `File ${files.indexOf(file) + 1}`,
+    file,
+    code: file.content,
+    exports: exportsOf(file.content),
+    imports: new Set(),
+  }))
 
   // A bare usage snippet becomes a component that imports what it uses from the other files.
   for (const m of mods) {
@@ -166,25 +205,25 @@ export async function buildLive(files: CodeFile[], dark: boolean): Promise<strin
     return `${CDN}/${spec}?external=react,react-dom`
   }
 
-  for (const m of mods) {
-    const ts = ['ts', 'tsx'].includes(extOf(m.file.name)) || m.file.lang === 'typescript' || /:\s*(React\.|string|number|boolean)|interface\s+\w+|type\s+\w+\s*=/.test(m.code)
-    let out: string
-    try {
-      out = transform(m.code, {
-        transforms: ts ? ['typescript', 'jsx'] : ['jsx'],
-        jsxRuntime: 'automatic',
-        production: true,
-        disableESTransforms: true,
-        filePath: m.file.name || 'component.tsx',
-      }).code
-    } catch (err) {
-      throw new LiveError(`${m.file.name || 'The code'} doesn't compile: ${(err as Error).message}`)
-    }
-    m.code = out.replace(IMPORT_RE, (all, head: string, clause: string | undefined, q: string, spec: string) => {
+  const rewrite = (m: Mod, code: string) =>
+    code.replace(IMPORT_RE, (all, head: string, clause: string | undefined, q: string, spec: string) => {
       const to = /^modexo-(local|shim)\//.test(spec) ? spec : isLocal(spec) ? resolveLocal(spec, importedNames(clause ?? ''), m) : bare(spec)
       if (to.startsWith('modexo-local/')) m.imports.add(to)
       return to === spec ? all : `${head}${q}${to}${q}`
     })
+
+  for (const m of mods) {
+    try {
+      m.code = rewrite(m, compile(transform, m))
+    } catch (err) {
+      m.error = (err as Error).message
+      // Still work out what it imports, so a file nobody needs can't stop the preview.
+      try {
+        rewrite(m, m.file.content)
+      } catch {
+        /* its imports don't matter once it can't run */
+      }
+    }
   }
 
   // The entry is the file nothing else imports, preferring a demo or usage file.
@@ -192,6 +231,20 @@ export async function buildLive(files: CodeFile[], dark: boolean): Promise<strin
   const roots = mods.filter((m) => !imported.has(m.id))
   const demo = (m: Mod) => /demo|example|usage|preview/i.test(m.file.name) || m.exports.includes('Usage')
   const entry = roots.find((m) => m.imports.size && demo(m)) ?? roots.find((m) => m.imports.size) ?? roots.find(demo) ?? roots[0] ?? mods[0]
+
+  // Only the entry and what it imports have to work.
+  const needed = new Set<Mod>()
+  const walk = (m: Mod) => {
+    if (needed.has(m)) return
+    needed.add(m)
+    for (const id of m.imports) {
+      const dep = mods.find((o) => o.id === id)
+      if (dep) walk(dep)
+    }
+  }
+  walk(entry)
+  const broken = [...needed].find((m) => m.error)
+  if (broken) throw new LiveError(broken.error)
 
   const imports: Record<string, string> = {
     react: `${CDN}/react@${REACT}`,
