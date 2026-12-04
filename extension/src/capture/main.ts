@@ -1,10 +1,9 @@
 import { send, type CaptureInput, type Mode, type ToTab } from '../shared'
 import { clipEnded, recordClip } from './clip'
 import { pickCode } from './code'
-import { pickElement } from './element'
-import { extractReference } from './reference'
+import { pickElement, shootElement } from './element'
 import { selectRegion } from './region'
-import { guessName, rectOf, savedToast, screenshot, toast, type Rect } from './ui'
+import { guessName, savedToast, screenshot, toast } from './ui'
 import { pickVideo } from './video'
 
 /**
@@ -27,21 +26,8 @@ async function area() {
 
 async function element() {
   const target = await pickElement()
-  if (!target) return
-  // Bring the element fully into view when it fits, so the screenshot shows all of it.
-  const r0 = rectOf(target)
-  if (r0.height <= window.innerHeight && (r0.top < 0 || r0.bottom > window.innerHeight)) {
-    target.scrollIntoView({ block: 'center', behavior: 'instant' as ScrollBehavior })
-    await new Promise((res) => setTimeout(res, 120))
-  }
-  // A little room around the element keeps glows and shadows in the shot.
-  const PAD = 16
-  const r = rectOf(target)
-  const x = Math.max(0, r.left - PAD)
-  const y = Math.max(0, r.top - PAD)
-  const rect: Rect = { x, y, w: Math.min(window.innerWidth, r.right + PAD) - x, h: Math.min(window.innerHeight, r.bottom + PAD) - y }
-  const image = await screenshot(rect)
-  const reference = extractReference(target)
+  if (!target || target === 'skip') return
+  const { image, reference } = await shootElement(target)
   await save({ kind: 'element', name: guessName(target), image, reference }, 'Element')
 }
 

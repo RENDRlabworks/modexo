@@ -2388,6 +2388,117 @@ mark {
 .detail-media.is-landed video {
   opacity: 1;
 }
+/* Live preview: the saved code running in a sandbox over the screenshot. */
+.detail-stage {
+  position: relative;
+}
+.live-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 240ms ease-out;
+}
+.live-frame.is-on {
+  opacity: 1;
+  pointer-events: auto;
+}
+.live-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  translate: -50% 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 24px);
+  z-index: 1;
+}
+.live-switch {
+  margin: 0;
+  background: var(--bg-overlay);
+  box-shadow: var(--shadow-card);
+}
+.live-switch button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--fg-subtle);
+}
+.live-dot.is-ready {
+  background: var(--accent-text);
+}
+.live-dot.is-loading {
+  background: var(--fg-muted);
+  animation: live-pulse 1s ease-in-out infinite;
+}
+.live-dot.is-error {
+  background: var(--danger);
+}
+@keyframes live-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+.live-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 420px;
+  margin: 0;
+  padding: 8px 8px 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-overlay);
+  box-shadow: var(--shadow-card);
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--fg-muted);
+}
+.live-note span {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.live-retry {
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--bg-hover);
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 500;
+}
+/* Below the desktop split the stage is short, so the switch sits under the preview, not on it. */
+@media (max-width: 1023px) {
+  .detail-stage:has(.live-bar) {
+    flex-direction: column;
+    gap: 12px;
+    padding-bottom: 12px;
+  }
+  .live-bar {
+    position: static;
+    translate: none;
+    max-width: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .live-dot.is-loading {
+    animation: none;
+  }
+}
 .detail-side {
   min-width: 0;
 }

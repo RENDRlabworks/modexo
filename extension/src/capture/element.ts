@@ -1,4 +1,5 @@
-import { cancelButton, el, isOurs, onEscape, rectOf, ui } from './ui'
+import { extractReference } from './reference'
+import { cancelButton, el, isOurs, onEscape, rectOf, screenshot, ui, type Rect } from './ui'
 
 /**
  * Hover to highlight an element, click to choose it. Arrow up widens to the parent, arrow down
@@ -7,8 +8,10 @@ import { cancelButton, el, isOurs, onEscape, rectOf, ui } from './ui'
  * A transparent layer over the page takes every pointer event while picking, so the page never
  * reacts and an iframe (component docs often show previews in one) can't swallow the click.
  * Same-site iframes are looked into, so the component inside can be picked rather than the frame.
+ *
+ * With `skip`, the hint bar gets a button of that label that resolves to 'skip'.
  */
-export function pickElement(): Promise<Element | null> {
+export function pickElement(opts: { hint?: string; skip?: string } = {}): Promise<Element | 'skip' | null> {
   return new Promise((resolve) => {
     const catcher = el('div', { class: 'catch' })
     const box = el('div', { class: 'pick' })
@@ -19,11 +22,12 @@ export function pickElement(): Promise<Element | null> {
       'div',
       { class: 'hint' },
       el('span', { class: 'dot' }),
-      el('span', { innerHTML: '<b>Click an element</b> to capture it with its HTML and CSS' }),
+      el('span', { innerHTML: opts.hint ?? '<b>Click an element</b> to capture it with its HTML and CSS' }),
       el('kbd', { textContent: '\u2191' }),
       el('kbd', { textContent: '\u2193' }),
       'resize',
       el('kbd', { textContent: 'Esc' }),
+      opts.skip ? el('button', { class: 'btn sm', textContent: opts.skip, onclick: (e: MouseEvent) => (e.stopPropagation(), done('skip')) }) : null,
       cancelButton(() => done(null)),
     )
     ui().append(catcher, box, bar)
@@ -128,7 +132,7 @@ export function pickElement(): Promise<Element | null> {
     const offEsc = onEscape(() => done(null))
 
     let finished = false
-    function done(t: Element | null) {
+    function done(t: Element | 'skip' | null) {
       if (finished) return
       finished = true
       offEsc()
@@ -140,4 +144,24 @@ export function pickElement(): Promise<Element | null> {
       resolve(t)
     }
   })
+}
+
+/**
+ * Screenshot of an element with a little room around it, plus its HTML and CSS. Scrolls it fully
+ * into view first when it fits, so the shot shows all of it.
+ */
+export async function shootElement(target: Element) {
+  const r0 = rectOf(target)
+  if (r0.height <= window.innerHeight && (r0.top < 0 || r0.bottom > window.innerHeight)) {
+    target.scrollIntoView({ block: 'center', behavior: 'instant' as ScrollBehavior })
+    await new Promise((res) => setTimeout(res, 120))
+  }
+  // The padding keeps glows and shadows in the shot.
+  const PAD = 16
+  const r = rectOf(target)
+  const x = Math.max(0, r.left - PAD)
+  const y = Math.max(0, r.top - PAD)
+  const rect: Rect = { x, y, w: Math.min(window.innerWidth, r.right + PAD) - x, h: Math.min(window.innerHeight, r.bottom + PAD) - y }
+  const image = await screenshot(rect)
+  return { image, reference: extractReference(target) }
 }

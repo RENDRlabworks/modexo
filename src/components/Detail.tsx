@@ -5,7 +5,9 @@ import { langForFile } from '../highlight'
 import { licenseLabel, typeLabel } from '../taxonomy'
 import { copyImage, entryBundle, installFor } from '../bundle'
 import type { Hit } from '../search'
+import { canRunLive } from '../live'
 import { CodeBlock } from './CodeBlock'
+import { LivePreview, type LiveStatus } from './LivePreview'
 import { Marked } from './Marked'
 import { CopyButton } from './CopyButton'
 import { CheckIcon, DownloadIcon, ExternalIcon, ImageIcon, PencilIcon, PlusIcon, SparkleIcon, TrashIcon, XIcon } from './Icons'
@@ -121,6 +123,11 @@ export function Detail({
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [shotCopied, setShotCopied] = useState(false)
   const [downloading, setDownloading] = useState(false)
+  // Live preview: the saved code running in a sandbox, shown over the screenshot once it renders.
+  const runnable = canRunLive(entry.files)
+  const [view, setView] = useState<'live' | 'shot'>('live')
+  const [live, setLive] = useState<{ status: LiveStatus; message?: string }>({ status: 'loading' })
+  const [liveRun, setLiveRun] = useState(0)
   // Opened from a search: start on the file or prompt that matched.
   const [opened] = useState(() => hit ?? null)
   const [fileIndex, setFileIndex] = useState(() => (opened?.where === 'file' ? opened.index : 0))
@@ -356,7 +363,51 @@ export function Detail({
               ) : (
                 <img ref={imgRef} src={blobUrl(entry.image)} alt={`Screenshot of ${title}`} />
               )}
+              {runnable && landed && (
+                <LivePreview
+                  key={`${entry.updatedAt}-${liveRun}`}
+                  files={entry.files}
+                  title={title}
+                  visible={view === 'live'}
+                  onStatus={(status, message) => setLive({ status, message })}
+                  onEscape={requestClose}
+                />
+              )}
             </div>
+            {runnable && (
+              <div className="live-bar" data-chrome>
+                {view === 'live' && live.status === 'error' && (
+                  <p className="live-note" role="status">
+                    <span>Can't run live. {live.message}</span>
+                    <button type="button" className="live-retry" onClick={() => setLiveRun((n) => n + 1)}>
+                      Retry
+                    </button>
+                  </p>
+                )}
+                <div className="segmented live-switch" role="radiogroup" aria-label="Preview">
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={view === 'live'}
+                    className={view === 'live' ? 'is-on' : ''}
+                    onClick={() => setView('live')}
+                  >
+                    <span className={`live-dot is-${live.status}`} aria-hidden="true" />
+                    Live
+                    {live.status === 'loading' && <span className="sr-only">, loading</span>}
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={view === 'shot'}
+                    className={view === 'shot' ? 'is-on' : ''}
+                    onClick={() => setView('shot')}
+                  >
+                    Screenshot
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="detail-side" data-chrome>
