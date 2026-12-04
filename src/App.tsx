@@ -447,6 +447,14 @@ export default function App() {
     ext.listInbox().then(setInbox, () => {})
   }, [])
 
+  /** Opens the inbox, unless a form is open: that one is finished first. */
+  const showInbox = useCallback(() => {
+    refreshInbox()
+    const open = state.current.sheet
+    if (open && open.mode !== 'inbox') toast('Finish the open form first. Your captures wait in Inbox.')
+    else setSheet({ mode: 'inbox' })
+  }, [refreshInbox, toast])
+
   const reviewCapture = useCallback(
     async (id: string) => {
       const open = state.current.sheet
@@ -484,24 +492,25 @@ export default function App() {
     let live = true
     const off = ext.subscribe((e) => {
       if (e.type === 'changed') refreshInbox()
+      else if (e.type === 'inbox') showInbox()
       else reviewCapture(e.id)
     })
     ext.connect().then((v) => {
       if (!live || !v) return
       setExtVersion(v)
       refreshInbox()
-      // The extension opens the app at #review=<id> when no Modexo tab was open.
-      const m = location.hash.match(/^#review=([\w-]+)$/)
-      if (m) {
-        history.replaceState(history.state, '', location.pathname + location.search)
-        reviewCapture(m[1])
-      }
+      // The extension opens the app at #review=<id> or #inbox when no Modexo tab was open.
+      const hash = location.hash
+      const m = hash.match(/^#review=([\w-]+)$/)
+      if (m || hash === '#inbox') history.replaceState(history.state, '', location.pathname + location.search)
+      if (m) reviewCapture(m[1])
+      else if (hash === '#inbox') showInbox()
     })
     return () => {
       live = false
       off()
     }
-  }, [refreshInbox, reviewCapture])
+  }, [refreshInbox, reviewCapture, showInbox])
 
   // The extension offers the projects under "Save to", so it hears about them whenever they change.
   const projectKey = projects.map((p) => `${p.id}\u0000${p.name}`).join('\u0001')

@@ -49,7 +49,7 @@ export interface Capture {
 const APP = 'modexo-app'
 const EXT = 'modexo-extension'
 
-type Listener = (e: { type: 'changed' } | { type: 'review'; id: string }) => void
+type Listener = (e: { type: 'changed' } | { type: 'review'; id: string } | { type: 'inbox' }) => void
 
 let seq = 0
 const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
@@ -72,6 +72,8 @@ function onMessage(ev: MessageEvent) {
     listeners.forEach((l) => l({ type: 'changed' }))
   } else if (d.type === 'review' && typeof d.id === 'string') {
     listeners.forEach((l) => l({ type: 'review', id: d.id }))
+  } else if (d.type === 'inbox') {
+    listeners.forEach((l) => l({ type: 'inbox' }))
   }
 }
 

@@ -90,11 +90,11 @@ async function store(input: CaptureInput) {
   return { id: c.id, count: await inbox.count(), project: c.project?.name ?? '' }
 }
 
-/** Focuses an open Modexo tab, or opens one, and asks it to review a capture. */
-async function openApp(review?: string) {
+/** Focuses an open Modexo tab, or opens one, and asks it to review a capture or show the inbox. */
+async function openApp(review?: string, showInbox = false) {
   const { appUrl } = await getSettings()
   const base = appUrl.replace(/\/+$/, '')
-  const hash = review ? `#review=${review}` : ''
+  const hash = review ? `#review=${review}` : showInbox ? '#inbox' : ''
   let origin: string
   try {
     origin = new URL(base).origin
@@ -108,8 +108,8 @@ async function openApp(review?: string) {
   }
   await chrome.tabs.update(tab.id, { active: true })
   await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {})
-  if (!review) return
-  const msg: ToTab = { type: 'review', id: review }
+  if (!review && !showInbox) return
+  const msg: ToTab = review ? { type: 'review', id: review } : { type: 'inbox' }
   try {
     await chrome.tabs.sendMessage(tab.id, msg)
   } catch {
@@ -206,7 +206,7 @@ async function handle(msg: ToBackground, sender: chrome.runtime.MessageSender): 
       return blobToDataUrl(blob)
     }
     case 'open-app':
-      return openApp(msg.review)
+      return openApp(msg.review, msg.inbox)
     case 'inbox-list':
       return inbox.list()
     case 'inbox-get': {

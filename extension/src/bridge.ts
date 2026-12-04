@@ -53,5 +53,6 @@ chrome.storage.onChanged.addListener((changes, area) => {
 
 chrome.runtime.onMessage.addListener((msg: ToTab) => {
   if (msg?.type === 'review') post({ type: 'review', id: msg.id })
+  else if (msg?.type === 'inbox') post({ type: 'inbox' })
   return false
 })
