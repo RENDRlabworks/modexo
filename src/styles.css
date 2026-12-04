@@ -1444,7 +1444,7 @@ input[type='search']::-webkit-search-decoration {
 .search-tips code {
   flex: none;
   min-width: 112px;
-  font: 12px/1 var(--mono);
+  font: 12px/1 var(--font);
   color: var(--accent-text);
 }
 .search-tips button span {
