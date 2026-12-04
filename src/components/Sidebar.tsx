@@ -26,6 +26,7 @@ import {
   ShapesIcon,
   TagIcon,
 } from './Icons'
+import { Logomark } from './Logomark'
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
@@ -69,12 +70,7 @@ export function Brand({ onClick }: { onClick: () => void }) {
         onClick()
       }}
     >
-      <span className="brand-mark" aria-hidden="true">
-        <i />
-        <i />
-        <i />
-        <i />
-      </span>
+      <Logomark className="brand-mark" />
       Modexo
     </a>
   )
@@ -349,12 +345,7 @@ export function Sidebar(props: Props) {
             props.onHome()
           }}
         >
-          <span className="side-mark" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-            <i />
-          </span>
+          <Logomark className="side-mark" />
           <span className="side-name" data-lab>
             Modexo
           </span>

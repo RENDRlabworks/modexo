@@ -1,1 +1,33 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0d1117"/><rect x="14" y="14" width="16" height="16" rx="3" fill="#a3e635"/><rect x="34" y="14" width="16" height="16" rx="3" fill="#f0f6fc" opacity=".9"/><rect x="14" y="34" width="16" height="16" rx="3" fill="#f0f6fc" opacity=".9"/><rect x="34" y="34" width="16" height="16" rx="3" fill="#f0f6fc" opacity=".5"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <clipPath id="c"><rect width="128" height="128" rx="32"/></clipPath>
+    <linearGradient id="g" x1="64" y1="0" x2="69.33" y2="128" gradientUnits="userSpaceOnUse"><stop stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity=".12"/></linearGradient>
+    <linearGradient id="s" x1="64" y1="0" x2="64" y2="128" gradientUnits="userSpaceOnUse"><stop stop-color="#fff" stop-opacity=".12"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <filter id="i" x="0" y="0" width="128" height="128" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feColorMatrix in="SourceAlpha" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="a"/>
+      <feOffset dy="-8"/><feGaussianBlur stdDeviation="4"/><feComposite in2="a" operator="arithmetic" k2="-1" k3="1"/>
+      <feColorMatrix values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .1 0"/><feBlend in2="SourceGraphic" result="b"/>
+      <feOffset in="a" dy="8"/><feGaussianBlur stdDeviation="4"/><feComposite in2="a" operator="arithmetic" k2="-1" k3="1"/>
+      <feColorMatrix values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .1 0"/><feBlend in2="b" result="c"/>
+      <feMorphology in="a" radius="2.67" operator="erode"/><feComposite in2="a" operator="arithmetic" k2="-1" k3="1"/>
+      <feColorMatrix values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .2 0"/><feBlend in2="c"/>
+    </filter>
+    <filter id="d" x="16" y="14" width="96" height="112" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feMorphology in="SourceAlpha" radius="4" operator="erode"/><feOffset dy="6"/><feGaussianBlur stdDeviation="6"/>
+      <feColorMatrix values="0 0 0 0 .141 0 0 0 0 .141 0 0 0 0 .141 0 0 0 .1 0"/><feBlend in="SourceGraphic"/>
+    </filter>
+  </defs>
+  <g filter="url(#i)">
+    <g clip-path="url(#c)">
+      <rect width="128" height="128" fill="#262626"/>
+      <rect width="128" height="128" fill="url(#g)"/>
+      <g filter="url(#d)" fill="#c8f53c">
+        <rect x="33.75" y="33.75" width="26.89" height="26.89" rx="6.72"/>
+        <rect x="67.36" y="33.75" width="26.89" height="26.89" rx="6.72"/>
+        <rect x="33.75" y="67.36" width="26.89" height="26.89" rx="6.72"/>
+        <rect x="67.36" y="67.36" width="26.89" height="26.89" rx="6.72"/>
+      </g>
+    </g>
+    <rect x="2" y="2" width="124" height="124" rx="30" stroke="url(#s)" stroke-width="4"/>
+  </g>
+</svg>

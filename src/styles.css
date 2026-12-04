@@ -511,30 +511,20 @@ input[type='search']::-webkit-search-decoration {
   }
 }
 
-/* Brand ------------------------------------------------------------------ */
+/* Brand ------------------------------------------------------------------
+   The 32px lockup from the Figma Guide page: logomark, 8px gap, Geist Semibold 18px at -2% tracking. */
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
-  font-size: 15px;
+  gap: 8px;
+  font-size: 18px;
   font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--fg);
   text-decoration: none;
 }
 .brand-mark {
-  display: grid;
-  grid-template-columns: 7px 7px;
-  gap: 2px;
-}
-.brand-mark i {
-  width: 7px;
-  height: 7px;
-  border-radius: 2px;
-  background: var(--fg);
-}
-.brand-mark i:nth-child(4) {
-  background: var(--accent);
+  flex: none;
 }
 
 /* Sidebar ----------------------------------------------------------------
@@ -545,13 +535,13 @@ input[type='search']::-webkit-search-decoration {
   height: 62px;
   display: flex;
   align-items: center;
-  padding-left: 15px;
+  padding-left: 13px;
   overflow: hidden;
 }
 .side-brand {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 8px;
   color: var(--fg);
   text-decoration: none;
   white-space: nowrap;
@@ -559,28 +549,11 @@ input[type='search']::-webkit-search-decoration {
 }
 .side-mark {
   flex: none;
-  width: 28px;
-  height: 28px;
-  display: grid;
-  grid-template-columns: 6px 6px;
-  place-content: center;
-  gap: 2px;
-  border-radius: 8px;
-  background: var(--fg);
-}
-.side-mark i {
-  width: 6px;
-  height: 6px;
-  border-radius: 1.5px;
-  background: var(--side-bg);
-}
-.side-mark i:nth-child(4) {
-  background: var(--accent);
 }
 .side-name {
-  font-size: 15px;
+  font-size: 18px;
   font-weight: 600;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
 }
 
 .side-search {
@@ -1321,6 +1294,9 @@ input[type='search']::-webkit-search-decoration {
 }
 .topbar-brand {
   grid-area: brand;
+  display: flex;
+  align-items: center;
+  min-height: 38px;
 }
 .topbar-actions {
   grid-area: actions;
