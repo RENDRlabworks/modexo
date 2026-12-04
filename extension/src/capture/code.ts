@@ -1,5 +1,6 @@
 import { send, type CaptureInput, type CodeFile } from '../shared'
 import { cleanInstall, findBlocks, packagesOf, type Block } from './codeblocks'
+import { pickElement, shootElement } from './element'
 import { el, guessName, onEscape, savedToast, screenshot, toast, ui } from './ui'
 
 const EXT: Record<string, string> = {
@@ -14,7 +15,10 @@ const EXT: Record<string, string> = {
   python: 'py',
 }
 
-/** Lists every code block on the page with a tick box, then saves the ticked ones with a screenshot. */
+/**
+ * Lists every code block on the page with a tick box, then hands off to the element picker so the
+ * thumbnail is just the component, not the whole page. Cancelling the picker comes back here.
+ */
 export function pickCode(): Promise<void> {
   return new Promise((resolve) => {
     const blocks = findBlocks()
@@ -48,9 +52,9 @@ export function pickCode(): Promise<void> {
     const count = el('span', { class: 'grow' })
     const refresh = () => {
       const n = picked.size
-      saveBtn.textContent = n ? `Save ${n} ${n === 1 ? 'file' : 'files'}` : install ? 'Save install command' : 'Save'
+      saveBtn.textContent = 'Next: pick thumbnail'
       saveBtn.disabled = !n && !install
-      count.textContent = 'Saves a screenshot of the visible page too'
+      count.textContent = n ? `${n} ${n === 1 ? 'file' : 'files'} ticked` : install ? 'Install command only' : 'Nothing ticked'
     }
 
     const check = (on: boolean, label: string, toggle: () => void) => {
@@ -127,6 +131,8 @@ export function pickCode(): Promise<void> {
     ui().append(outline, panel)
     refresh()
 
+    // While the picker is up, Escape belongs to it: it brings the panel back rather than closing it.
+    let picking = false
     const finish = () => {
       offEsc()
       panel.remove()
@@ -134,35 +140,41 @@ export function pickCode(): Promise<void> {
       resolve()
     }
     closeBtn.onclick = finish
-    const offEsc = onEscape(finish)
+    const offEsc = onEscape(() => !picking && finish())
 
     saveBtn.onclick = async () => {
-      saveBtn.disabled = true
-      saveBtn.textContent = 'Saving'
+      picking = true
+      panel.hidden = true
+      outline.hidden = true
+      const target = await pickElement({ hint: '<b>Click the component</b> to use as the thumbnail', skip: 'Use whole view' })
+      picking = false
+      if (!target) {
+        panel.hidden = false
+        return
+      }
       try {
         const files: CodeFile[] = code
           .filter((b) => picked.has(b))
           .map((b) => ({ name: (names.get(b) ?? '').trim(), lang: b.lang, content: b.text }))
-        const image = await screenshot()
+        const shot = target === 'skip' ? { image: await screenshot(), reference: null } : await shootElement(target)
         const cmd = install ? cleanInstall(install.text) : ''
         const capture: CaptureInput = {
           kind: 'code',
           url: location.href,
           title: document.title,
           name: nameInput.value.trim(),
-          image,
+          image: shot.image,
           clip: '',
           files,
           installCommand: cmd,
           dependencies: install ? packagesOf(install.text) : [],
-          reference: null,
+          reference: shot.reference,
         }
-        const { id } = await send<{ id: string }>({ type: 'save', capture })
+        const { id, project } = await send<{ id: string; project?: string }>({ type: 'save', capture })
         finish()
-        savedToast(id, files.length ? `${files.length} ${files.length === 1 ? 'file' : 'files'}` : 'Install command')
+        savedToast(id, files.length ? `${files.length} ${files.length === 1 ? 'file' : 'files'}` : 'Install command', project)
       } catch (err) {
-        saveBtn.disabled = false
-        refresh()
+        panel.hidden = false
         toast((err as Error).message, { error: true })
       }
     }

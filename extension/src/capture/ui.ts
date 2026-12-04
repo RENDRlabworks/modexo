@@ -8,6 +8,7 @@ import { send } from '../shared'
 const CSS = `
 :host { all: initial; }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 .layer { position: fixed; inset: 0; pointer-events: none; font: 13px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; color: #fafafa; -webkit-font-smoothing: antialiased; }
 .hint { position: fixed; top: 16px; left: 50%; translate: -50% 0; display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 999px; background: rgba(9,9,11,.92); box-shadow: 0 0 0 1px rgba(255,255,255,.08), 0 12px 32px rgba(0,0,0,.4); white-space: nowrap; pointer-events: auto; }
 .hint b { color: #c8f53c; font-weight: 600; }
