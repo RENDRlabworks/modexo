@@ -207,6 +207,52 @@ function compile(transform: Transform, m: Mod): string {
   throw new LiveError(`${m.label} doesn't compile at line ${at[1]} (${reason})${shown ? `: ${shown}` : ''}`)
 }
 
+const IMPORT_STMT_RE = /^[ \t]*import\s+([\w$*{}\s,]+?)\s+from\s*(['"])([^'"\n]+)\2\s*;?/gm
+const TOP_DECL_RE = /^(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\*?|class|const|let|var)\s+([A-Za-z_$][\w$]*)/gm
+
+/**
+ * Some sites put several files in one code block, so the saved file can import the same name twice
+ * (each file's own `import { cn } from "@/lib/utils"`), or import a name another part of it declares
+ * (utils.ts's `export function cn`). Browsers refuse a module like that. Keeps the first import of
+ * each name and drops imports of names the file declares itself.
+ */
+export function dedupeImports(code: string): string {
+  const declared = new Set([...code.matchAll(TOP_DECL_RE)].map((m) => m[1]))
+  const seen = new Set<string>()
+  return code.replace(IMPORT_STMT_RE, (all, clause: string, q: string, spec: string) => {
+    const keep = (name: string) => {
+      if (declared.has(name) || seen.has(name)) return false
+      seen.add(name)
+      return true
+    }
+    const parts: string[] = []
+    const braces = /\{([^}]*)\}/.exec(clause)
+    const outside = clause.replace(/\{[^}]*\}/, '').split(',').map((p) => p.trim()).filter(Boolean)
+    for (const p of outside) {
+      const ns = /^\*\s*as\s+([\w$]+)$/.exec(p)
+      const local = ns ? ns[1] : p
+      if (keep(local)) parts.push(p)
+    }
+    if (braces) {
+      const named = braces[1]
+        .split(',')
+        .map((p) => p.trim())
+        .filter(Boolean)
+        .filter((p) => keep(p.split(/\s+as\s+/).pop()!.trim()))
+      if (named.length) parts.push(`{ ${named.join(', ')} }`)
+    }
+    // A namespace import can't share a statement with named imports.
+    const ns = parts.find((p) => p.startsWith('*'))
+    if (ns && parts.length > 1) {
+      const rest = parts.filter((p) => p !== ns)
+      return `import ${ns} from ${q}${spec}${q};\nimport ${rest.join(', ')} from ${q}${spec}${q};`
+    }
+    if (!parts.length) return ''
+    const kept = `import ${parts.join(', ')} from ${q}${spec}${q};`
+    return kept.replace(/\s+/g, ' ') === all.trim().replace(/\s+/g, ' ') ? all : kept
+  })
+}
+
 /** The page to load in the sandbox. Throws LiveError when the code can't be put together. */
 export async function buildLive(files: CodeFile[], dark: boolean): Promise<string> {
   const html = files.filter((f) => kindOf(f) === 'html')
@@ -318,7 +364,7 @@ export async function buildLive(files: CodeFile[], dark: boolean): Promise<strin
 
   for (const m of mods) {
     try {
-      m.code = rewrite(m, compile(transform, m))
+      m.code = rewrite(m, dedupeImports(compile(transform, m)))
     } catch (err) {
       m.error = (err as Error).message
       // Still work out what it imports, so a file nobody needs can't stop the preview.
