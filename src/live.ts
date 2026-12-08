@@ -127,6 +127,36 @@ function importedNames(clause: string): string[] {
 
 const IMPORT_RE = /(\bimport\s*([\w$*{}\s,]*?)\s*from\s*|\bexport\s*[\w$*{}\s,]*?\s*from\s*|\bimport\s*\(\s*|\bimport\s*)(['"])([^'"\n]+)\3/g
 
+/**
+ * shadcn/ui's registry. Component libraries built on shadcn/ui import its base components
+ * (`@/components/ui/button`) and hooks without showing their code, since every project that uses
+ * them has its own copy. When one isn't saved, the official source is fetched from here: the
+ * Tailwind 4 style, which matches the tokens the preview sets up.
+ */
+export const SHADCN = 'https://ui.shadcn.com/r/styles/new-york-v4'
+const SHADCN_RE = /(?:^|\/)(?:ui|hooks)\/([a-z0-9-]+)$/
+
+/** Fetched once per session; null when shadcn/ui has nothing by that name. */
+const shadcnCache = new Map<string, Promise<CodeFile[] | null>>()
+
+function fetchShadcn(name: string): Promise<CodeFile[] | null> {
+  let hit = shadcnCache.get(name)
+  if (!hit) {
+    hit = fetch(`${SHADCN}/${name}.json`).then(async (res) => {
+      if (res.status === 404) return null
+      if (!res.ok) throw new Error(`shadcn/ui answered ${res.status}`)
+      const item = (await res.json()) as { files?: { path?: string; content?: string }[] }
+      return (item.files ?? [])
+        .filter((f) => typeof f.content === 'string' && /\.(tsx?|jsx?)$/.test(f.path ?? ''))
+        .map((f) => ({ name: (f.path ?? '').split('/').pop() ?? `${name}.tsx`, lang: 'typescript', content: f.content! }))
+    })
+    // A failed request can be tried again later; only answers are kept.
+    hit.catch(() => shadcnCache.delete(name))
+    shadcnCache.set(name, hit)
+  }
+  return hit
+}
+
 type Transform = typeof import('sucrase').transform
 
 /**
@@ -208,7 +238,11 @@ export async function buildLive(files: CodeFile[], dark: boolean): Promise<strin
     m.exports = ['Usage']
   }
 
-  const resolveLocal = (spec: string, names: string[], self: Mod): string => {
+  /** Why an import couldn't be found, for imports that were looked up on shadcn/ui. */
+  const missing = new Map<string, string>()
+
+  /** The saved (or fetched) file an import points at, or null. */
+  const findLocal = (spec: string, names: string[], self: Mod): string | null => {
     if (/\.(css|scss|sass|less)$/.test(spec)) return 'modexo-shim/empty'
     const base = baseOf(spec)
     const byName = mods.find((o) => o !== self && o.file.name && baseOf(o.file.name) === base)
@@ -217,14 +251,59 @@ export async function buildLive(files: CodeFile[], dark: boolean): Promise<strin
     const byExport = wanted.length ? mods.find((o) => o !== self && wanted.every((n) => o.exports.includes(n))) : undefined
     if (byExport) return byExport.id
     if (base === 'utils' || base === 'cn') return 'modexo-shim/utils'
+    // shadcn/ui paths are left to the registry rather than guessed at.
+    if (SHADCN_RE.test(spec)) return null
     // A lone unnamed component file is very likely the one a demo imports.
     const others = mods.filter((o) => o !== self && !o.file.name && !isFragment(o.file.content))
     if (others.length === 1 && wanted.length && others[0].exports.some((e) => wanted.includes(e) || e === 'default')) return others[0].id
-    throw new LiveError(`It imports ${spec}, which isn't saved with this component. Add that file's code to run it live.`)
+    return null
+  }
+
+  const resolveLocal = (spec: string, names: string[], self: Mod): string => {
+    const found = findLocal(spec, names, self)
+    if (found) return found
+    throw new LiveError(missing.get(spec) ?? `It imports ${spec}, which isn't saved with this component. Add that file's code to run it live.`)
+  }
+
+  // Fetch the shadcn/ui components and hooks the saved code uses but doesn't include, and theirs in turn.
+  const asked = new Set<string>()
+  let round = [...mods]
+  while (round.length) {
+    const wants: { spec: string; name: string }[] = []
+    for (const m of round) {
+      for (const x of m.code.matchAll(IMPORT_RE)) {
+        const spec = x[4]
+        const name = SHADCN_RE.exec(spec)?.[1]
+        if (!name || !isLocal(spec) || findLocal(spec, importedNames(x[2] ?? ''), m) || asked.has(name)) continue
+        asked.add(name)
+        wants.push({ spec, name })
+      }
+    }
+    const got = await Promise.all(
+      wants.map(({ spec, name }) =>
+        fetchShadcn(name).then(
+          (files) => {
+            if (!files?.length) missing.set(spec, `It imports ${spec}, which isn't saved with this component and isn't a shadcn/ui component. Add that file's code to run it live.`)
+            return files ?? []
+          },
+          () => {
+            missing.set(spec, `It uses ${spec} from shadcn/ui, which didn't load. Check your connection and retry.`)
+            return []
+          },
+        ),
+      ),
+    )
+    round = got.flat().map((file) => {
+      const m: Mod = { id: `modexo-local/${mods.length}`, label: `shadcn/ui ${file.name}`, file, code: file.content, exports: exportsOf(file.content), imports: new Set() }
+      mods.push(m)
+      return m
+    })
   }
 
   const bare = (spec: string) => {
     if (NEXT[spec]) return NEXT[spec]
+    // shadcn/ui's registry files import their helper as "cn".
+    if (spec === 'cn') return 'modexo-shim/utils'
     if (isReact(spec)) return spec
     if (/\.(css|scss|sass|less)$/.test(spec)) return 'modexo-shim/empty'
     return `${CDN}/${spec}?external=react,react-dom`
