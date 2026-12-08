@@ -37,6 +37,57 @@ const looksLikeCode = (code: string) => /^\s*(import|export)\b/m.test(code) || /
 /** A usage snippet: bare JSX with no imports or exports, like `<Button>Go</Button>`. */
 const isFragment = (code: string) => /^\s*</.test(code) && !/^\s*(import|export)\b/m.test(code)
 
+/** A line that names the file the code under it belongs to, like `// lib/utils.ts`, or a CSS comment that starts with `globals.css`. */
+const MARKER_RE = /^(?:\/\/\s*(?:file:\s*)?([\w@.\-/[\]()]+\.([a-z]+))\s*|\/\*\s*([\w@.\-/[\]()]+\.([a-z]+))\b.*\*\/\s*)$/i
+const SCRIPT_EXTS = ['tsx', 'jsx', 'ts', 'js', 'mjs']
+const toPascal = (s: string) => s.replace(/(^|[-_.\s]+)([a-z0-9])/gi, (_, _sep, c: string) => c.toUpperCase())
+
+interface Part {
+  file: CodeFile
+  /** The component this part is named after, when a file marker names it: dynamic-island.tsx gives DynamicIsland. */
+  prefer?: string
+}
+
+/**
+ * Some sites put a whole component's files in one code block, each under a comment naming it:
+ * the component, its helpers, a notices file, the CSS to merge. The code parts stay together as one
+ * module (with the other parts blanked, so line numbers still match the saved file), the CSS is
+ * applied, and notes and other files are left out.
+ */
+function splitBundle(f: CodeFile): Part[] {
+  const lines = f.content.split('\n')
+  const marks = lines.flatMap((l, i) => {
+    const m = MARKER_RE.exec(l.trim())
+    return m ? [{ at: i, path: m[1] ?? m[3], ext: (m[2] ?? m[4]).toLowerCase() }] : []
+  })
+  if (!marks.length || marks.every((m) => SCRIPT_EXTS.includes(m.ext))) return [{ file: f }]
+  const code = [...lines]
+  const css: string[] = []
+  marks.forEach((m, n) => {
+    if (SCRIPT_EXTS.includes(m.ext)) return
+    const end = marks[n + 1]?.at ?? lines.length
+    if (m.ext === 'css') css.push(lines.slice(m.at + 1, end).join('\n'))
+    for (let i = m.at; i < end; i++) code[i] = ''
+  })
+  const first = marks.find((m) => SCRIPT_EXTS.includes(m.ext))
+  const parts: Part[] = []
+  if (code.some((l) => l.trim())) parts.push({ file: { ...f, content: code.join('\n') }, prefer: first && toPascal(baseOf(first.path)) })
+  for (const content of css) parts.push({ file: { name: 'bundled.css', lang: 'css', content } })
+  return parts
+}
+
+/** Exported component names in the order the source declares them. */
+function componentsOf(code: string): string[] {
+  const found: { at: number; name: string }[] = []
+  for (const m of code.matchAll(/export\s+(?:default\s+)?(?:async\s+)?(?:function\*?|const|let|var|class)\s+([A-Z][\w$]*)/g)) found.push({ at: m.index!, name: m[1] })
+  for (const m of code.matchAll(/export\s*\{([^}]*)\}/g))
+    for (const part of m[1].split(',')) {
+      const name = part.trim().split(/\s+as\s+/).pop()?.trim()
+      if (name && /^[A-Z]/.test(name)) found.push({ at: m.index!, name })
+    }
+  return [...new Set(found.sort((a, b) => a.at - b.at).map((x) => x.name))]
+}
+
 /** Names a module exports, from its source. Good enough to match imports to saved files. */
 function exportsOf(code: string): string[] {
   const out = new Set<string>()
@@ -254,23 +305,22 @@ export function dedupeImports(code: string): string {
 }
 
 /** The page to load in the sandbox. Throws LiveError when the code can't be put together. */
-export async function buildLive(files: CodeFile[], dark: boolean): Promise<string> {
+export async function buildLive(saved: CodeFile[], dark: boolean): Promise<string> {
+  const parts = saved.flatMap((f, i) => splitBundle(f).map((p) => ({ ...p, label: f.name || `File ${i + 1}` })))
+  const files = parts.map((p) => p.file)
   const html = files.filter((f) => kindOf(f) === 'html')
   const css = files.filter((f) => kindOf(f) === 'css').map((f) => f.content)
   const configs = files.filter((f) => kindOf(f) === 'config').map((f) => f.content)
-  const sources = files.filter((f) => kindOf(f) === 'module')
+  const sources = parts.filter((p) => kindOf(p.file) === 'module')
   if (!sources.length && html.length) return htmlPage(html[0].content, css, files, dark)
   if (!sources.length) throw new LiveError('No component code to run.')
 
   const { transform } = await import('sucrase')
-  const mods: Mod[] = sources.map((file, i) => ({
-    id: `modexo-local/${i}`,
-    label: file.name || `File ${files.indexOf(file) + 1}`,
-    file,
-    code: file.content,
-    exports: exportsOf(file.content),
-    imports: new Set(),
-  }))
+  const prefer = new Map<string, string>()
+  const mods: Mod[] = sources.map(({ file, label, prefer: p }, i) => {
+    if (p) prefer.set(`modexo-local/${i}`, p)
+    return { id: `modexo-local/${i}`, label, file, code: file.content, exports: exportsOf(file.content), imports: new Set() }
+  })
 
   // A bare usage snippet becomes a component that imports what it uses from the other files.
   for (const m of mods) {
@@ -317,7 +367,8 @@ export async function buildLive(files: CodeFile[], dark: boolean): Promise<strin
   while (round.length) {
     const wants: { spec: string; name: string }[] = []
     for (const m of round) {
-      for (const x of m.code.matchAll(IMPORT_RE)) {
+      // Imports a bundled block repeats, or of names it declares itself, need nothing fetched.
+      for (const x of dedupeImports(m.code).matchAll(IMPORT_RE)) {
         const spec = x[4]
         const name = SHADCN_RE.exec(spec)?.[1]
         if (!name || !isLocal(spec) || findLocal(spec, importedNames(x[2] ?? ''), m) || asked.has(name)) continue
@@ -408,7 +459,10 @@ export async function buildLive(files: CodeFile[], dark: boolean): Promise<strin
   for (const m of mods) imports[m.id] = dataUrl(m.code)
   imports['modexo-entry'] = imports[entry.id]
 
-  return page({ imports, css, configs, dark })
+  // Which export to show when there's no default or demo: the one the file is named after, then the first.
+  const named = entry.file.name ? toPascal(baseOf(entry.file.name)) : undefined
+  const order = [prefer.get(entry.id), named, ...componentsOf(entry.file.content)].filter((n): n is string => !!n)
+  return page({ imports, css, configs, dark, order: [...new Set(order)] })
 }
 
 const dataUrl = (code: string) => `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`
@@ -417,7 +471,7 @@ const json = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c')
 /** shadcn/ui's default tokens, so components that use bg-background, text-muted-foreground and the like look right. */
 const TOKENS = `
 @custom-variant dark (&:where(.dark, .dark *));
-:root { --radius: 0.625rem; --background: oklch(1 0 0); --foreground: oklch(0.145 0 0); --card: oklch(1 0 0); --card-foreground: oklch(0.145 0 0); --popover: oklch(1 0 0); --popover-foreground: oklch(0.145 0 0); --primary: oklch(0.205 0 0); --primary-foreground: oklch(0.985 0 0); --secondary: oklch(0.97 0 0); --secondary-foreground: oklch(0.205 0 0); --muted: oklch(0.97 0 0); --muted-foreground: oklch(0.556 0 0); --accent: oklch(0.97 0 0); --accent-foreground: oklch(0.205 0 0); --destructive: oklch(0.577 0.245 27.325); --border: oklch(0.922 0 0); --input: oklch(0.922 0 0); --ring: oklch(0.708 0 0); }
+:root { --font-geist-sans: ui-sans-serif, system-ui, sans-serif; --font-geist-mono: ui-monospace, SFMono-Regular, Menlo, monospace; --radius: 0.625rem; --background: oklch(1 0 0); --foreground: oklch(0.145 0 0); --card: oklch(1 0 0); --card-foreground: oklch(0.145 0 0); --popover: oklch(1 0 0); --popover-foreground: oklch(0.145 0 0); --primary: oklch(0.205 0 0); --primary-foreground: oklch(0.985 0 0); --secondary: oklch(0.97 0 0); --secondary-foreground: oklch(0.205 0 0); --muted: oklch(0.97 0 0); --muted-foreground: oklch(0.556 0 0); --accent: oklch(0.97 0 0); --accent-foreground: oklch(0.205 0 0); --destructive: oklch(0.577 0.245 27.325); --border: oklch(0.922 0 0); --input: oklch(0.922 0 0); --ring: oklch(0.708 0 0); }
 .dark { --background: oklch(0.145 0 0); --foreground: oklch(0.985 0 0); --card: oklch(0.205 0 0); --card-foreground: oklch(0.985 0 0); --popover: oklch(0.205 0 0); --popover-foreground: oklch(0.985 0 0); --primary: oklch(0.922 0 0); --primary-foreground: oklch(0.205 0 0); --secondary: oklch(0.269 0 0); --secondary-foreground: oklch(0.985 0 0); --muted: oklch(0.269 0 0); --muted-foreground: oklch(0.708 0 0); --accent: oklch(0.269 0 0); --accent-foreground: oklch(0.985 0 0); --destructive: oklch(0.704 0.191 22.216); --border: oklch(1 0 0 / 10%); --input: oklch(1 0 0 / 15%); --ring: oklch(0.556 0 0); }
 @theme inline { --color-background: var(--background); --color-foreground: var(--foreground); --color-card: var(--card); --color-card-foreground: var(--card-foreground); --color-popover: var(--popover); --color-popover-foreground: var(--popover-foreground); --color-primary: var(--primary); --color-primary-foreground: var(--primary-foreground); --color-secondary: var(--secondary); --color-secondary-foreground: var(--secondary-foreground); --color-muted: var(--muted); --color-muted-foreground: var(--muted-foreground); --color-accent: var(--accent); --color-accent-foreground: var(--accent-foreground); --color-destructive: var(--destructive); --color-border: var(--border); --color-input: var(--input); --color-ring: var(--ring); --radius-sm: calc(var(--radius) - 4px); --radius-md: calc(var(--radius) - 2px); --radius-lg: var(--radius); --radius-xl: calc(var(--radius) + 4px); }
 @layer base { * { border-color: var(--color-border); } }
@@ -493,13 +547,17 @@ const BOOT = `
 const fail = (e) => window.__modexoReport("error", (e && e.message) || e);
 try {
   const [React, { createRoot }, M] = await Promise.all([import("react"), import("react-dom/client"), import("modexo-entry")]);
+  const order = JSON.parse(document.getElementById("modexo-order").textContent);
+  const ok = (v) => typeof v === "function" || (v && typeof v === "object" && v.$$typeof);
   const pick = () => {
-    if (typeof M.default === "function" || (M.default && typeof M.default === "object" && M.default.$$typeof)) return M.default;
-    const named = Object.keys(M).filter((k) => /^[A-Z]/.test(k) && (typeof M[k] === "function" || (M[k] && M[k].$$typeof)));
-    return named.find((k) => /demo|example|usage|preview/i.test(k)) ? M[named.find((k) => /demo|example|usage|preview/i.test(k))] : M[named[0]];
+    if (ok(M.default)) return ["default", M.default];
+    const named = Object.keys(M).filter((k) => /^[A-Z]/.test(k) && ok(M[k]));
+    const k = named.find((k) => /demo|example|usage|preview/i.test(k)) ?? order.find((k) => named.includes(k)) ?? named[0];
+    return [k, M[k]];
   };
-  const C = pick();
+  const [key, C] = pick();
   if (!C) throw new Error("No component is exported from the saved code.");
+  const name = key === "default" ? C.displayName || C.name || "The component" : key;
   class Boundary extends React.Component {
     constructor(p) { super(p); this.state = { error: null }; }
     static getDerivedStateFromError(error) { return { error }; }
@@ -507,11 +565,29 @@ try {
     render() { return this.state.error ? null : this.props.children; }
   }
   createRoot(document.getElementById("root")).render(React.createElement(Boundary, null, React.createElement(C)));
-  setTimeout(() => window.__modexoReport("ready"), 250);
+  // Some components draw nothing without props or children, like a group with no items. Say so rather than show a blank stage.
+  const clear = (c) => !c || c === "transparent" || /[,/]\\s*0\\)$/.test(c);
+  const shows = () => [...document.body.querySelectorAll("*")].some((el) => {
+    if (/^(script|style)$/i.test(el.tagName)) return false;
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return false;
+    if (/^(img|svg|canvas|video|iframe|input|textarea|select|button|picture)$/i.test(el.tagName)) return true;
+    const s = getComputedStyle(el);
+    if (s.visibility === "hidden") return false;
+    if (!clear(s.backgroundColor) || s.backgroundImage !== "none" || s.boxShadow !== "none") return true;
+    if (["Top", "Right", "Bottom", "Left"].some((d) => parseFloat(s["border" + d + "Width"]) > 0 && !clear(s["border" + d + "Color"]))) return true;
+    return [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+  });
+  const settle = (wait, last) => setTimeout(() => {
+    if (shows()) return window.__modexoReport("ready");
+    if (!last) return settle(900, true);
+    window.__modexoReport("error", name + " ran but shows nothing on its own. The saved code has no demo to give it content, so add the page's usage example to see it work.");
+  }, wait);
+  settle(300, false);
 } catch (e) { fail(e); }
 `
 
-function page({ imports, css, configs, dark }: { imports: Record<string, string>; css: string[]; configs: string[]; dark: boolean }) {
+function page({ imports, css, configs, dark, order }: { imports: Record<string, string>; css: string[]; configs: string[]; dark: boolean; order: string[] }) {
   return `<!doctype html>
 <html class="${dark ? 'dark' : ''}" style="color-scheme: ${dark ? 'dark' : 'light'}">
 <head>
@@ -522,6 +598,7 @@ function page({ imports, css, configs, dark }: { imports: Record<string, string>
 <style type="text/tailwindcss">${TOKENS}
 ${css.map(cleanCss).join('\n')}</style>
 <script type="application/json" id="modexo-configs">${json(configs)}</script>
+<script type="application/json" id="modexo-order">${json(order)}</script>
 <script>${CONFIG_SCRIPT}</script>
 <script src="${TAILWIND}" onerror="window.__modexoReport('error', 'Tailwind did not load. Check your connection.')"></script>
 </head>
