@@ -130,24 +130,49 @@ const IMPORT_RE = /(\bimport\s*([\w$*{}\s,]*?)\s*from\s*|\bexport\s*[\w$*{}\s,]*
 type Transform = typeof import('sucrase').transform
 
 /**
- * Transpiles one file. Docs sites often label TypeScript as plain JavaScript, so TypeScript with JSX
- * is tried first whatever the label says, then JSX alone, then TypeScript alone (for angle-bracket
- * casts in .ts files). The first attempt's error is the one reported.
+ * A line that starts notes, not code: a Markdown heading or rule, or a license header. Some sites put
+ * third-party notices or license text under the code in the same block, and it gets saved with it.
  */
-function compile(transform: Transform, m: Mod): string {
-  const attempts: ('typescript' | 'jsx')[][] = extOf(m.file.name) === 'ts' ? [['typescript'], ['typescript', 'jsx']] : [['typescript', 'jsx'], ['jsx'], ['typescript']]
+const NOTES_RE = /^(#{1,6}\s|-{3,}\s*$|={3,}\s*$|\*{3,}\s*$|(The )?MIT License\b|License\b|Copyright\b|Permission is hereby granted)/i
+
+/** Tries each parser setup in turn. Returns the code, or the first attempt's error. */
+function tryTransform(transform: Transform, code: string, attempts: ('typescript' | 'jsx')[][]): { code: string } | { error: Error } {
   let first: Error | null = null
   for (const transforms of attempts) {
     try {
-      return transform(m.code, { transforms, jsxRuntime: 'automatic', production: true, disableESTransforms: true }).code
+      return { code: transform(code, { transforms, jsxRuntime: 'automatic', production: true, disableESTransforms: true }).code }
     } catch (err) {
       first ??= err as Error
     }
   }
-  const at = /\((\d+):(\d+)\)/.exec(first?.message ?? '')
-  const reason = (first?.message ?? '').replace(/^Error transforming[^:]*:\s*/, '').replace(/\s*\(\d+:\d+\)\s*$/, '')
+  return { error: first ?? new Error('It could not be parsed.') }
+}
+
+/**
+ * Transpiles one file. Docs sites often label TypeScript as plain JavaScript, so TypeScript with JSX
+ * is tried first whatever the label says, then JSX alone, then TypeScript alone (for angle-bracket
+ * casts in .ts files). When it stops on a line that starts notes rather than code, everything from
+ * there on is dropped and the code above is used. The first attempt's error is the one reported.
+ */
+function compile(transform: Transform, m: Mod): string {
+  const attempts: ('typescript' | 'jsx')[][] = extOf(m.file.name) === 'ts' ? [['typescript'], ['typescript', 'jsx']] : [['typescript', 'jsx'], ['jsx'], ['typescript']]
+  const lines = m.code.split('\n')
+  const result = tryTransform(transform, m.code, attempts)
+  if ('code' in result) return result.code
+  const first = result.error
+  const at = /\((\d+):(\d+)\)/.exec(first.message)
+  const lineNo = at ? Number(at[1]) : 0
+  if (lineNo > 1) {
+    // The notes may start a little above the failing line (a heading, then a sentence), so cut at the first.
+    const from = lines.slice(0, lineNo).findIndex((l, i) => i > 0 && NOTES_RE.test(l.trim()))
+    if (from > 0) {
+      const kept = tryTransform(transform, lines.slice(0, from).join('\n'), attempts)
+      if ('code' in kept) return kept.code
+    }
+  }
+  const reason = first.message.replace(/^Error transforming[^:]*:\s*/, '').replace(/\s*\(\d+:\d+\)\s*$/, '')
   if (!at) throw new LiveError(`${m.label} doesn't compile: ${reason}`)
-  const line = m.code.split('\n')[Number(at[1]) - 1]?.trim() ?? ''
+  const line = lines[lineNo - 1]?.trim() ?? ''
   const shown = line.length > 70 ? `${line.slice(0, 70)}…` : line
   throw new LiveError(`${m.label} doesn't compile at line ${at[1]} (${reason})${shown ? `: ${shown}` : ''}`)
 }
