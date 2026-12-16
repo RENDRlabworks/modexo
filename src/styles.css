@@ -2661,97 +2661,176 @@ mark {
   gap: 6px;
 }
 .controls {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 6px;
+  padding: 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
   background: var(--bg-raised);
 }
+/* Each control is one rounded row: label at the start, its value or input at the end. */
 .control {
-  display: grid;
-  grid-template-columns: minmax(96px, 34%) 1fr;
-  align-items: center;
-  gap: 12px;
-  min-height: 48px;
-  padding: 8px 14px;
-}
-.control + .control {
-  border-top: 1px solid var(--border-muted);
-}
-.control-label {
-  font-size: 13px;
-  color: var(--fg-muted);
-  overflow-wrap: anywhere;
-}
-.control-inline > :last-child {
-  justify-self: end;
-}
-.control-inline .select-sm,
-.control-inline > .input {
-  width: 100%;
-  max-width: 220px;
-}
-.control-range {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-width: 0;
+  justify-content: space-between;
+  gap: 12px;
+  height: 34px;
+  padding: 0 10px 0 12px;
+  border-radius: 8px;
+  background-color: var(--bg-subtle);
+  font-size: 13px;
+  transition: background-color var(--fast);
 }
-.control-range input[type='range'] {
-  flex: 1;
+.control:hover {
+  background-color: var(--bg-hover);
+}
+.control-label {
+  position: relative;
   min-width: 0;
-  height: 20px;
+  overflow: hidden;
+  font-weight: 500;
+  color: var(--fg);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.control-value {
+  position: relative;
+  flex: none;
+  padding-right: 6px;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted);
+}
+/* A slider row is the track: ticks along it after the label, and a fill that holds the label
+   and runs on to the value, with a handle at its end. */
+.control-slider {
+  background-image: repeating-linear-gradient(
+    to right,
+    transparent 0 calc(12.5% - 1px),
+    var(--border) calc(12.5% - 1px) 12.5%
+  );
+  background-size: calc(100% - var(--start) - 12px) 10px;
+  background-position: var(--start) 50%;
+  background-repeat: no-repeat;
+}
+.slider-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(var(--start) + (100% - var(--start)) * var(--frac));
+  border-radius: 8px;
+  background: var(--bg-hover);
+  transition: background-color var(--fast);
+}
+.control-slider:hover .slider-fill {
+  background: var(--border-strong);
+}
+.slider-fill::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: 5px;
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--fg-subtle);
+  transform: translateY(-50%);
+}
+.control-slider:hover .slider-fill::after,
+.control-slider:active .slider-fill::after {
+  background: var(--fg);
+}
+.control-slider input[type='range'] {
+  position: absolute;
+  top: 0;
+  left: calc(var(--start) - 8px);
+  width: calc(100% - var(--start) + 8px);
+  height: 100%;
   margin: 0;
+  opacity: 0;
   appearance: none;
-  background: transparent;
+  cursor: ew-resize;
+}
+.control-slider input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 34px;
+}
+.control-slider input[type='range']::-moz-range-thumb {
+  width: 16px;
+  height: 34px;
+  border: 0;
+}
+.control-slider:has(input:focus-visible),
+.control:has(:focus-visible) {
+  box-shadow: 0 0 0 2px var(--accent-ring);
+}
+/* Selects and text sit flush in the row, at its end. */
+.control-select {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--fg-muted);
+}
+.control-select select {
+  min-width: 0;
+  max-width: 160px;
+  padding: 0 18px 0 0;
+  border: 0;
+  margin-right: -18px;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: right;
+  text-align-last: right;
+  appearance: none;
   cursor: pointer;
 }
-.control-range input[type='range']::-webkit-slider-runnable-track {
-  height: 4px;
-  border-radius: 2px;
-  background: linear-gradient(to right, var(--accent) var(--fill), var(--bg-hover) var(--fill));
+.control-select svg {
+  flex: none;
+  transform: rotate(90deg);
+  pointer-events: none;
 }
-.control-range input[type='range']::-moz-range-track {
-  height: 4px;
-  border-radius: 2px;
-  background: linear-gradient(to right, var(--accent) var(--fill), var(--bg-hover) var(--fill));
-}
-.control-range input[type='range']::-webkit-slider-thumb {
-  appearance: none;
-  width: 14px;
-  height: 14px;
-  margin-top: -5px;
-  border-radius: 50%;
-  background: var(--fg);
-  box-shadow: 0 0 0 3px var(--bg-raised);
-}
-.control-range input[type='range']::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
-  border: 0;
-  border-radius: 50%;
-  background: var(--fg);
-}
-.control-range input[type='range']:focus-visible {
+.control-select select:focus-visible,
+.control-field:focus-visible {
   outline: none;
 }
-.control-range input[type='range']:focus-visible::-webkit-slider-thumb {
-  box-shadow: 0 0 0 3px var(--accent-ring);
-}
-.control-num {
-  width: 72px;
-  flex: none;
-  padding: 0 8px;
-  font-family: var(--mono);
-  font-variant-numeric: tabular-nums;
+.control-field {
+  min-width: 0;
+  width: 100%;
+  max-width: 160px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--fg-muted);
   text-align: right;
+}
+.control-field:focus {
+  color: var(--fg);
+}
+.control-field.mono {
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.control-color {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.control-color .control-field {
+  max-width: 132px;
 }
 .switch {
   position: relative;
-  width: 36px;
-  height: 20px;
+  width: 30px;
+  height: 18px;
   flex: none;
-  border-radius: 10px;
+  border-radius: 9px;
   background: var(--bg-hover);
   transition: background-color var(--fast);
 }
@@ -2759,8 +2838,8 @@ mark {
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   background: var(--fg-muted);
   transition:
@@ -2771,7 +2850,7 @@ mark {
   background: var(--accent);
 }
 .switch[aria-checked='true'] span {
-  transform: translateX(16px);
+  transform: translateX(12px);
   background: var(--accent-fg);
 }
 .control-color {
@@ -2787,8 +2866,12 @@ mark {
 }
 .control-swatches {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px;
+}
+.control .swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
 }
 .swatch {
   position: relative;
