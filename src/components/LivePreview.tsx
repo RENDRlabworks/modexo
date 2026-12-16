@@ -7,7 +7,8 @@ export type LiveStatus = 'loading' | 'ready' | 'error'
 
 const TIMEOUT_MS = 20_000
 
-const isDark = () => {
+/** Whether the app shows dark, so a live component starts in the same theme. */
+export const isDark = () => {
   const t = document.documentElement.dataset.theme
   return t === 'light' ? false : t === 'system' ? matchMedia('(prefers-color-scheme: dark)').matches : true
 }
