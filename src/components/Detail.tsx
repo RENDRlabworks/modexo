@@ -8,6 +8,8 @@ import type { Hit } from '../search'
 import { canRunLive } from '../live'
 import { CodeBlock } from './CodeBlock'
 import { LivePreview, type LiveStatus } from './LivePreview'
+import { Customize } from './Customize'
+import type { Control } from '../props'
 import { Marked } from './Marked'
 import { CopyButton } from './CopyButton'
 import { CheckIcon, DownloadIcon, ExternalIcon, ImageIcon, PencilIcon, PlusIcon, SparkleIcon, TrashIcon, XIcon } from './Icons'
@@ -38,7 +40,7 @@ interface Props {
   onOpenProject: (projectId: string) => void
 }
 
-type DetailTab = 'code' | 'prompts' | 'details' | 'reference'
+type DetailTab = 'customize' | 'code' | 'prompts' | 'details' | 'reference'
 
 function ProjectNote({ value, onSave }: { value: string; onSave: (v: string) => void }) {
   const [text, setText] = useState(value)
@@ -128,6 +130,11 @@ export function Detail({
   const [view, setView] = useState<'live' | 'shot'>('live')
   const [live, setLive] = useState<{ status: LiveStatus; message?: string }>({ status: 'loading' })
   const [liveRun, setLiveRun] = useState(0)
+  const [play, setPlay] = useState<{ controls: Control[]; component: string }>({ controls: [], component: '' })
+  const [values, setValues] = useState<Record<string, unknown>>({})
+  const [replay, setReplay] = useState(0)
+  /** Whether the person picked a tab, so the playground arriving doesn't switch away from it. */
+  const tabPicked = useRef(false)
   // Opened from a search: start on the file or prompt that matched.
   const [opened] = useState(() => hit ?? null)
   const [fileIndex, setFileIndex] = useState(() => (opened?.where === 'file' ? opened.index : 0))
@@ -140,13 +147,15 @@ export function Detail({
     return entry.files.length ? 'code' : entry.prompts.length ? 'prompts' : 'details'
   })
   const mark = opened?.term
+  const playable = runnable && view === 'live' && play.controls.length > 0 && live.status !== 'error'
   const tabs: { id: DetailTab; label: string; count?: number }[] = [
+    ...(playable ? [{ id: 'customize' as const, label: 'Customize', count: play.controls.length }] : []),
     { id: 'code', label: 'Code', count: entry.files.length || undefined },
     { id: 'prompts', label: 'Prompts', count: entry.prompts.length || undefined },
     { id: 'details', label: 'Details' },
     ...(entry.reference ? [{ id: 'reference' as const, label: 'Reference' }] : []),
   ]
-  const activeTab = tabs.some((t) => t.id === tab) ? tab : 'details'
+  const activeTab = tabs.some((t) => t.id === tab) ? tab : tab === 'customize' ? 'code' : 'details'
   const memberOf = projects.filter((p) => p.items.some((i) => i.entryId === entry.id))
   const notMemberOf = projects.filter((p) => !p.items.some((i) => i.entryId === entry.id))
 
@@ -370,7 +379,13 @@ export function Detail({
                   source={entry.sourceUrl}
                   title={title}
                   visible={view === 'live'}
+                  values={values}
+                  replay={replay}
                   onStatus={(status, message) => setLive({ status, message })}
+                  onControls={(controls, component) => {
+                    setPlay({ controls, component })
+                    if (controls.length && !tabPicked.current && !opened) setTab('customize')
+                  }}
                   onEscape={requestClose}
                 />
               )}
@@ -476,7 +491,10 @@ export function Detail({
                   aria-selected={activeTab === t.id}
                   aria-controls={`dpanel-${t.id}`}
                   className={`detail-tab${activeTab === t.id ? ' is-on' : ''}`}
-                  onClick={() => setTab(t.id)}
+                  onClick={() => {
+                    tabPicked.current = true
+                    setTab(t.id)
+                  }}
                 >
                   {t.label}
                   {t.count !== undefined && <span className="count">{t.count}</span>}
@@ -485,6 +503,21 @@ export function Detail({
             </div>
 
             <div className="detail-body" role="tabpanel" id={`dpanel-${activeTab}`} aria-labelledby={`dtab-${activeTab}`}>
+              {activeTab === 'customize' && (
+                <Customize
+                  component={play.component}
+                  controls={play.controls}
+                  values={values}
+                  onChange={(name, value) => setValues((v) => ({ ...v, [name]: value }))}
+                  onReset={() => {
+                    setValues({})
+                    setReplay((n) => n + 1)
+                  }}
+                  onReplay={() => setReplay((n) => n + 1)}
+                  onCopyError={onCopyError}
+                />
+              )}
+
               {activeTab === 'code' &&
                 (file ? (
                   <>

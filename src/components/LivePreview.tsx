@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { CodeFile } from '../types'
 import { LiveError, buildLive } from '../live'
+import type { Control } from '../props'
 
 export type LiveStatus = 'loading' | 'ready' | 'error'
 
@@ -20,7 +21,10 @@ export function LivePreview({
   source,
   title,
   visible,
+  values,
+  replay,
   onStatus,
+  onControls,
   onEscape,
 }: {
   files: CodeFile[]
@@ -28,7 +32,12 @@ export function LivePreview({
   source: string
   title: string
   visible: boolean
+  /** Playground values that differ from the component's own, by prop name. */
+  values: Record<string, unknown>
+  /** Changes to start the component over, for ones that only read their props when they start. */
+  replay: number
   onStatus: (status: LiveStatus, message?: string) => void
+  onControls: (controls: Control[], component: string) => void
   onEscape: () => void
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null)
@@ -38,6 +47,8 @@ export function LivePreview({
   report.current = onStatus
   const escape = useRef(onEscape)
   escape.current = onEscape
+  const controls = useRef(onControls)
+  controls.current = onControls
 
   useEffect(() => {
     let live = true
@@ -45,7 +56,11 @@ export function LivePreview({
     setDoc('')
     report.current('loading')
     buildLive(files, isDark(), source).then(
-      (html) => live && setDoc(html),
+      (built) => {
+        if (!live) return
+        setDoc(built.html)
+        controls.current(built.controls, built.component)
+      },
       (err) => live && report.current('error', err instanceof LiveError ? err.message : `It couldn't be put together: ${(err as Error).message}`),
     )
     return () => {
@@ -82,6 +97,11 @@ export function LivePreview({
       window.removeEventListener('message', onMessage)
     }
   }, [doc])
+
+  // Hand the playground's values to the component once it runs, and whenever they change.
+  useEffect(() => {
+    if (ready) frameRef.current?.contentWindow?.postMessage({ modexoProps: values, modexoKey: replay }, '*')
+  }, [ready, values, replay])
 
   if (!doc) return null
   return (

@@ -1,3 +1,4 @@
+import { controlsFor, usageProps, type Control } from './props'
 import { fetchJson, fetchRegistry, fill, templateForPage } from './registry'
 import type { CodeFile } from './types'
 
@@ -305,15 +306,24 @@ export function dedupeImports(code: string): string {
   })
 }
 
-/** The page to load in the sandbox. Throws LiveError when the code can't be put together. */
-export async function buildLive(saved: CodeFile[], dark: boolean, source = ''): Promise<string> {
+export interface Live {
+  /** The page to load in the sandbox. */
+  html: string
+  /** Playground controls for the component's props. Empty when it has none a control can set. */
+  controls: Control[]
+  /** The component's name, for copying its props as JSX. */
+  component: string
+}
+
+/** The page to load in the sandbox, and its playground controls. Throws LiveError when the code can't be put together. */
+export async function buildLive(saved: CodeFile[], dark: boolean, source = ''): Promise<Live> {
   const parts = saved.flatMap((f, i) => splitBundle(f).map((p) => ({ ...p, label: f.name || `File ${i + 1}` })))
   const files = parts.map((p) => p.file)
   const html = files.filter((f) => kindOf(f) === 'html')
   const css = files.filter((f) => kindOf(f) === 'css').map((f) => f.content)
   const configs = files.filter((f) => kindOf(f) === 'config').map((f) => f.content)
   const sources = parts.filter((p) => kindOf(p.file) === 'module')
-  if (!sources.length && html.length) return htmlPage(html[0].content, css, files, dark)
+  if (!sources.length && html.length) return { html: htmlPage(html[0].content, css, files, dark), controls: [], component: '' }
   if (!sources.length) throw new LiveError('No component code to run.')
 
   const { transform } = await import('sucrase')
@@ -482,14 +492,105 @@ export async function buildLive(saved: CodeFile[], dark: boolean, source = ''): 
     clsx: `${CDN}/clsx`,
     'tailwind-merge': `${CDN}/tailwind-merge`,
   }
-  for (const [id, code] of Object.entries(SHIMS)) imports[id] = dataUrl(code)
-  for (const m of mods) imports[m.id] = dataUrl(m.code)
-  imports['modexo-entry'] = imports[entry.id]
-
   // Which export to show when there's no default or demo: the one the file is named after, then the first.
   const named = entry.file.name ? toPascal(baseOf(entry.file.name)) : undefined
-  const order = [prefer.get(entry.id), named, ...componentsOf(entry.file.content)].filter((n): n is string => !!n)
-  return page({ imports, css, configs, dark, order: [...new Set(order)] })
+  const order = [...new Set([prefer.get(entry.id), named, ...componentsOf(entry.file.content)].filter((n): n is string => !!n))]
+
+  // The playground's component: the one a demo shows, or the one shown on its own.
+  const target = pickTarget(entry, mods, order, (spec, names) => findLocal(spec, names, entry))
+  for (const [id, code] of Object.entries(SHIMS)) imports[id] = dataUrl(code)
+  imports['modexo-shim/play'] = dataUrl(PLAY)
+  for (const m of mods) {
+    // Everything that imports the playground's component gets the version that takes the controls' values.
+    const code = target && m !== target.mod ? m.code.replace(new RegExp(`(['"])${target.mod.id}\\1`, 'g'), `$1modexo-play/${target.mod.id}$1`) : m.code
+    imports[m.id] = dataUrl(code)
+  }
+  if (target) imports[`modexo-play/${target.mod.id}`] = dataUrl(playModule(target.mod.id, target.key))
+  imports['modexo-entry'] = target?.mod === entry ? imports[`modexo-play/${entry.id}`] : imports[entry.id]
+
+  return { html: page({ imports, css, configs, dark, order }), controls: target?.controls ?? [], component: target?.name ?? '' }
+}
+
+interface Target {
+  mod: Mod
+  /** The export: a name, or 'default'. */
+  key: string
+  /** What it's called in JSX. */
+  name: string
+  controls: Control[]
+}
+
+/**
+ * The component the playground controls. When the entry is a demo, it's the imported component the
+ * demo renders that has the most settable props, starting from the values the demo passes. Otherwise
+ * it's the component the preview shows on its own.
+ */
+function pickTarget(entry: Mod, mods: Mod[], order: string[], resolve: (spec: string, names: string[]) => string | null): Target | null {
+  const src = entry.file.content
+  const used = [...new Set([...src.matchAll(/<([A-Z][\w$]*)(?=[\s/>])/g)].map((m) => m[1]))]
+  let best: Target | null = null
+  for (const stmt of src.matchAll(IMPORT_STMT_RE)) {
+    const spec = stmt[3]
+    if (!isLocal(spec)) continue
+    const id = resolve(spec, importedNames(stmt[1]))
+    const mod = id && mods.find((m) => m.id === id)
+    if (!mod || mod === entry) continue
+    // Local names this statement brings in, and the export each one is.
+    const pairs: [string, string][] = []
+    const braces = /\{([^}]*)\}/.exec(stmt[1])
+    for (const p of braces ? braces[1].split(',') : []) {
+      const [from, as] = p.trim().split(/\s+as\s+/)
+      if (from?.trim()) pairs.push([(as ?? from).trim(), from.trim()])
+    }
+    const def = /^\s*([A-Za-z_$][\w$]*)/.exec(stmt[1].replace(/\{[^}]*\}/, ''))
+    if (def && def[1] !== 'type') pairs.push([def[1], 'default'])
+    for (const [local, key] of pairs) {
+      if (!used.includes(local)) continue
+      const controls = controlsFor(mod.file.content, key, usageProps(src, local))
+      if (controls.length && (!best || controls.length > best.controls.length)) best = { mod, key, name: local, controls }
+    }
+  }
+  if (best) return best
+  if (entry.imports.size && used.length) return null
+  const exported = componentsOf(src)
+  const key = /\bexport\s+default\b/.test(src) ? 'default' : (exported.find((k) => /demo|example|usage|preview/i.test(k)) ?? order.find((k) => exported.includes(k)) ?? exported[0])
+  if (!key) return null
+  const controls = controlsFor(src, key)
+  const name = key === 'default' ? (/export\s+default\s+(?:function\s+|class\s+)?(?:(?:React\.)?(?:memo|forwardRef)\(\s*)?([A-Z][\w$]*)/.exec(src)?.[1] ?? 'Component') : key
+  return controls.length ? { mod: entry, key, name, controls } : null
+}
+
+/**
+ * Takes the playground's values from the app and lays them over the component's own props. A new
+ * key from the app remounts it, for components that only read their props when they start.
+ */
+const PLAY = `import { createElement, useSyncExternalStore } from "react";
+let state = { props: {}, key: 0 };
+const subs = new Set();
+addEventListener("message", (e) => {
+  if (e.source !== parent || !e.data || typeof e.data !== "object" || !("modexoProps" in e.data)) return;
+  state = { props: e.data.modexoProps || {}, key: e.data.modexoKey || 0 };
+  subs.forEach((f) => f());
+});
+const subscribe = (f) => (subs.add(f), () => subs.delete(f));
+const get = () => state;
+export function wrap(C) {
+  if (!C || (typeof C !== "function" && typeof C !== "object")) return C;
+  function Played(p) {
+    const s = useSyncExternalStore(subscribe, get);
+    return createElement(C, { ...p, ...s.props, key: s.key });
+  }
+  Played.displayName = (C.displayName || C.name || "Component") + "Playground";
+  if (typeof C === "function") Object.assign(Played, C);
+  return Played;
+}`
+
+/** A module that re-exports a component's module with the playground's version of one export. */
+function playModule(id: string, key: string): string {
+  const of = JSON.stringify(id)
+  return key === 'default'
+    ? `import * as M from ${of};\nimport { wrap } from "modexo-shim/play";\nexport * from ${of};\nexport default wrap(M.default);`
+    : `import * as M from ${of};\nimport { wrap } from "modexo-shim/play";\nexport * from ${of};\nexport const ${key} = wrap(M.${key});\nexport default M.default;`
 }
 
 const dataUrl = (code: string) => `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`
@@ -605,7 +706,14 @@ try {
     if (["Top", "Right", "Bottom", "Left"].some((d) => parseFloat(s["border" + d + "Width"]) > 0 && !clear(s["border" + d + "Color"]))) return true;
     return [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
   });
+  // A full-bleed component, like a background, fills the stage edge to edge.
+  const bleed = () => {
+    const el = document.getElementById("root").firstElementChild;
+    const r = el && el.getBoundingClientRect();
+    if (r && r.width >= innerWidth - 49 && r.height >= innerHeight - 49) document.body.style.padding = "0";
+  };
   const settle = (wait, last) => setTimeout(() => {
+    bleed();
     if (shows()) return window.__modexoReport("ready");
     if (!last) return settle(900, true);
     window.__modexoReport("error", name + " ran but shows nothing on its own. The saved code has no demo to give it content, so add the page's usage example to see it work.");
