@@ -1,5 +1,6 @@
 import { send, type CaptureInput, type CodeFile } from '../shared'
 import { cleanInstall, findBlocks, packagesOf, type Block } from './codeblocks'
+import { fetchRegistry, registryUrls, type Fetcher } from '../../../src/registry'
 import { pickElement, shootElement } from './element'
 import { el, guessName, onEscape, savedToast, screenshot, toast, ui } from './ui'
 
@@ -19,6 +20,33 @@ const EXT: Record<string, string> = {
  * Lists every code block on the page with a tick box, then hands off to the element picker so the
  * thumbnail is just the component, not the whole page. Cancelling the picker comes back here.
  */
+/** Reads JSON from the page's context first (same-site registries need no permission), then from the extension. */
+const getJson: Fetcher = async (url) => {
+  try {
+    const res = await fetch(url, { credentials: 'omit' })
+    if (!res.ok) throw new Error(`${res.status}`)
+    return await res.json()
+  } catch {
+    return send({ type: 'fetch-json', url })
+  }
+}
+
+/**
+ * Adds the component's complete files from its library's registry, when it publishes one. Code blocks
+ * that repeat a registry file are dropped in favour of the registry's copy, which has its real path.
+ */
+async function withRegistry(files: CodeFile[], installCommand: string): Promise<{ files: CodeFile[]; dependencies: string[] }> {
+  try {
+    const found = await fetchRegistry(await registryUrls(location.href, installCommand), getJson)
+    if (!found) return { files, dependencies: [] }
+    const same = (a: string, b: string) => a.replace(/\s+/g, '') === b.replace(/\s+/g, '')
+    const own = files.filter((f) => !found.files.some((r) => same(r.content, f.content)))
+    return { files: [...own, ...found.files.filter((r) => !own.some((f) => f.name && f.name === r.name))], dependencies: found.dependencies }
+  } catch {
+    return { files, dependencies: [] }
+  }
+}
+
 export function pickCode(): Promise<void> {
   return new Promise((resolve) => {
     const blocks = findBlocks()
@@ -143,6 +171,12 @@ export function pickCode(): Promise<void> {
     const offEsc = onEscape(() => !picking && finish())
 
     saveBtn.onclick = async () => {
+      const files: CodeFile[] = code
+        .filter((b) => picked.has(b))
+        .map((b) => ({ name: (names.get(b) ?? '').trim(), lang: b.lang, content: b.text }))
+      const cmd = install ? cleanInstall(install.text) : ''
+      // Looked up while the thumbnail is picked.
+      const registry = withRegistry(files, cmd)
       picking = true
       panel.hidden = true
       outline.hidden = true
@@ -153,11 +187,8 @@ export function pickCode(): Promise<void> {
         return
       }
       try {
-        const files: CodeFile[] = code
-          .filter((b) => picked.has(b))
-          .map((b) => ({ name: (names.get(b) ?? '').trim(), lang: b.lang, content: b.text }))
         const shot = target === 'skip' ? { image: await screenshot(), reference: null } : await shootElement(target)
-        const cmd = install ? cleanInstall(install.text) : ''
+        const merged = await registry
         const capture: CaptureInput = {
           kind: 'code',
           url: location.href,
@@ -165,14 +196,15 @@ export function pickCode(): Promise<void> {
           name: nameInput.value.trim(),
           image: shot.image,
           clip: '',
-          files,
+          files: merged.files,
           installCommand: cmd,
-          dependencies: install ? packagesOf(install.text) : [],
+          dependencies: [...new Set([...(install ? packagesOf(install.text) : []), ...merged.dependencies])],
           reference: shot.reference,
         }
         const { id, project } = await send<{ id: string; project?: string }>({ type: 'save', capture })
         finish()
-        savedToast(id, files.length ? `${files.length} ${files.length === 1 ? 'file' : 'files'}` : 'Install command', project)
+        const n = merged.files.length
+        savedToast(id, n ? `${n} ${n === 1 ? 'file' : 'files'}` : 'Install command', project)
       } catch (err) {
         panel.hidden = false
         toast((err as Error).message, { error: true })

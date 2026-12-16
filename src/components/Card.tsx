@@ -1,9 +1,11 @@
-import { memo, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { Entry } from '../types'
 import { CARD_RATIO, blobUrl, domainOf, thumbPosition } from '../media'
 import { typeLabel } from '../taxonomy'
 import type { Hit } from '../search'
+import { canRunLive } from '../live'
 import { FilmIcon } from './Icons'
+import { HoverLive } from './HoverLive'
 import { Marked } from './Marked'
 
 interface Props {
@@ -16,9 +18,30 @@ interface Props {
 
 const finePointer = () => matchMedia('(hover: hover) and (pointer: fine)').matches
 
+/** How long the pointer rests on a card before its component starts running, so sweeping across the grid starts nothing. */
+const LIVE_DELAY_MS = 250
+
 export const Card = memo(function Card({ entry, onOpen, isNew, hit }: Props) {
   const domain = domainOf(entry.sourceUrl)
   const [playing, setPlaying] = useState(false)
+  const [live, setLive] = useState(false)
+  const timer = useRef(0)
+  // A recorded clip shows on hover as it always has; without one, the saved code runs live.
+  const runs = useMemo(() => !entry.clip && canRunLive(entry.files), [entry.clip, entry.files])
+  const start = () => {
+    if (!finePointer()) return
+    if (entry.clip) setPlaying(true)
+    else if (runs) {
+      clearTimeout(timer.current)
+      timer.current = window.setTimeout(() => setLive(true), LIVE_DELAY_MS)
+    }
+  }
+  useEffect(() => () => clearTimeout(timer.current), [])
+  const stop = () => {
+    clearTimeout(timer.current)
+    setPlaying(false)
+    setLive(false)
+  }
   const preload = () => {
     const img = new Image()
     img.src = blobUrl(entry.image)
@@ -31,12 +54,12 @@ export const Card = memo(function Card({ entry, onOpen, isNew, hit }: Props) {
       onClick={() => onOpen(entry.id)}
       onPointerEnter={() => {
         preload()
-        if (entry.clip && finePointer()) setPlaying(true)
+        start()
       }}
-      onPointerLeave={() => setPlaying(false)}
+      onPointerLeave={stop}
       onPointerDown={preload}
-      onFocus={() => entry.clip && finePointer() && setPlaying(true)}
-      onBlur={() => setPlaying(false)}
+      onFocus={start}
+      onBlur={stop}
     >
       <div className="card-thumb" style={{ aspectRatio: `1 / ${CARD_RATIO}` }}>
         <img
@@ -59,6 +82,7 @@ export const Card = memo(function Card({ entry, onOpen, isNew, hit }: Props) {
             onCanPlay={(e) => e.currentTarget.classList.add('is-ready')}
           />
         )}
+        {live && <HoverLive entry={entry} />}
         {entry.clip && (
           <span className="card-badge" aria-label="Has clip">
             <FilmIcon size={12} />

@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import type { CodeFile } from '../types'
 import { LiveError, buildLive } from '../live'
+import type { Control } from '../props'
 
 export type LiveStatus = 'loading' | 'ready' | 'error'
 
 const TIMEOUT_MS = 20_000
 
-const isDark = () => {
+/** Whether the app shows dark, so a live component starts in the same theme. */
+export const isDark = () => {
   const t = document.documentElement.dataset.theme
   return t === 'light' ? false : t === 'system' ? matchMedia('(prefers-color-scheme: dark)').matches : true
 }
@@ -17,15 +19,26 @@ const isDark = () => {
  */
 export function LivePreview({
   files,
+  source,
   title,
   visible,
+  values,
+  replay,
   onStatus,
+  onControls,
   onEscape,
 }: {
   files: CodeFile[]
+  /** The page it was saved from, whose library's registry can fill in files it imports but doesn't include. */
+  source: string
   title: string
   visible: boolean
+  /** Playground values that differ from the component's own, by prop name. */
+  values: Record<string, unknown>
+  /** Changes to start the component over, for ones that only read their props when they start. */
+  replay: number
   onStatus: (status: LiveStatus, message?: string) => void
+  onControls: (controls: Control[], component: string) => void
   onEscape: () => void
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null)
@@ -35,20 +48,26 @@ export function LivePreview({
   report.current = onStatus
   const escape = useRef(onEscape)
   escape.current = onEscape
+  const controls = useRef(onControls)
+  controls.current = onControls
 
   useEffect(() => {
     let live = true
     setReady(false)
     setDoc('')
     report.current('loading')
-    buildLive(files, isDark()).then(
-      (html) => live && setDoc(html),
+    buildLive(files, isDark(), source).then(
+      (built) => {
+        if (!live) return
+        setDoc(built.html)
+        controls.current(built.controls, built.component)
+      },
       (err) => live && report.current('error', err instanceof LiveError ? err.message : `It couldn't be put together: ${(err as Error).message}`),
     )
     return () => {
       live = false
     }
-  }, [files])
+  }, [files, source])
 
   useEffect(() => {
     if (!doc) return
@@ -79,6 +98,11 @@ export function LivePreview({
       window.removeEventListener('message', onMessage)
     }
   }, [doc])
+
+  // Hand the playground's values to the component once it runs, and whenever they change.
+  useEffect(() => {
+    if (ready) frameRef.current?.contentWindow?.postMessage({ modexoProps: values, modexoKey: replay }, '*')
+  }, [ready, values, replay])
 
   if (!doc) return null
   return (
