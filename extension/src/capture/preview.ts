@@ -1,3 +1,4 @@
+import { previewPanels } from './tabs'
 import { isOurs } from './ui'
 
 /**
@@ -30,7 +31,9 @@ function named(e: Element): boolean {
     // Utility classes like "data-[preview]:block" say nothing about what the box is.
     .filter((c) => c && !/[[\]:]/.test(c))
   const words = [...cls, e.id, e.getAttribute('data-slot') ?? '', e.getAttribute('data-name') ?? '']
-  return e.hasAttribute('data-preview') || words.some((w) => NAMED.test(w) && !PART.test(w))
+  // data-preview, data-preview-container, data-demo and the like.
+  const marked = Array.from(e.attributes).some((a) => /^data-(preview|demo|playground|example)(-(container|frame|stage|area|root))?$/.test(a.name))
+  return marked || words.some((w) => NAMED.test(w) && !PART.test(w))
 }
 
 function visible(e: Element): boolean {
@@ -54,8 +57,10 @@ export function findPreview(code: Element[]): Element | null {
   const firstCode = shown.map((c) => c.getBoundingClientRect().top + scrollY).sort((a, b) => a - b)[0] ?? Infinity
   const column = mainColumn(code)
 
-  const pool = new Set<Element>()
-  document.querySelectorAll('iframe, canvas, video, [class], [id], [data-preview], [data-slot]').forEach((e) => {
+  // The open Preview tab's panel, and what is in it, is where the demo is.
+  const panels = previewPanels()
+  const pool = new Set<Element>(panels)
+  document.querySelectorAll('iframe, canvas, video, [class], [id], [data-slot]').forEach((e) => {
     if (e instanceof HTMLIFrameElement || e instanceof HTMLCanvasElement || e instanceof HTMLVideoElement || named(e)) pool.add(e)
   })
 
@@ -75,6 +80,7 @@ export function findPreview(code: Element[]): Element | null {
     else if (e instanceof HTMLIFrameElement) score += 3
     else score += 1
     if (top <= firstCode) score += 2
+    if (panels.some((p) => p.contains(e))) score += 2
     if (column) {
       const overlap = Math.min(r.right, column.right) - Math.max(r.left, column.left)
       if (overlap > Math.min(r.width, column.right - column.left) * 0.5) score += 2

@@ -111,6 +111,33 @@ export async function registryUrls(pageUrl: string, installCommand: string): Pro
 }
 
 /**
+ * Registry items found by the page's name in the library's index, for libraries that name items
+ * differently from their pages: React Bits serves /text-animations/split-text as "SplitText-TS-TW",
+ * with JS and plain CSS variants beside it. TypeScript and Tailwind variants come first.
+ */
+export async function indexUrls(pageUrl: string, get: Fetcher): Promise<string[]> {
+  const template = await templateForPage(pageUrl)
+  if (!template) return []
+  let slug = ''
+  try {
+    slug = new URL(pageUrl).pathname.split('/').filter(Boolean).pop() ?? ''
+  } catch {
+    return []
+  }
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
+  const want = norm(slug)
+  if (!want) return []
+  const index = (await get(fill(template, 'registry')).catch(() => null)) as { items?: { name?: unknown }[] } | null
+  const names = (index?.items ?? []).map((i) => (typeof i?.name === 'string' ? i.name : '')).filter(Boolean)
+  const rank = (n: string) => (/-TS\b/i.test(n) ? 2 : 0) + (/-TW\b/i.test(n) ? 1 : 0)
+  return names
+    .filter((n) => norm(n.replace(/(-[A-Za-z]{2,3})+$/, '')) === want)
+    .sort((a, b) => rank(b) - rank(a))
+    .slice(0, 4)
+    .map((n) => fill(template, n))
+}
+
+/**
  * The URL for an item another library item depends on, or null for a bare name: that's a shadcn/ui
  * component, which the live preview fetches itself.
  */
