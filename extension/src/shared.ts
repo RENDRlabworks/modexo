@@ -119,6 +119,7 @@ export type ToBackground =
   | { type: 'clip-start'; rect: Rect; viewport: { w: number; h: number }; meta: PageMeta }
   | { type: 'clip-stop'; cancel?: boolean }
   | { type: 'fetch-video'; url: string }
+  | { type: 'fetch-json'; url: string }
   | { type: 'open-app'; review?: string; inbox?: boolean }
   | { type: 'inbox-list' }
   | { type: 'inbox-get'; id: string }

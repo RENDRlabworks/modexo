@@ -367,6 +367,7 @@ export function Detail({
                 <LivePreview
                   key={`${entry.updatedAt}-${liveRun}`}
                   files={entry.files}
+                  source={entry.sourceUrl}
                   title={title}
                   visible={view === 'live'}
                   onStatus={(status, message) => setLive({ status, message })}

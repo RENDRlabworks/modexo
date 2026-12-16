@@ -17,12 +17,15 @@ const isDark = () => {
  */
 export function LivePreview({
   files,
+  source,
   title,
   visible,
   onStatus,
   onEscape,
 }: {
   files: CodeFile[]
+  /** The page it was saved from, whose library's registry can fill in files it imports but doesn't include. */
+  source: string
   title: string
   visible: boolean
   onStatus: (status: LiveStatus, message?: string) => void
@@ -41,14 +44,14 @@ export function LivePreview({
     setReady(false)
     setDoc('')
     report.current('loading')
-    buildLive(files, isDark()).then(
+    buildLive(files, isDark(), source).then(
       (html) => live && setDoc(html),
       (err) => live && report.current('error', err instanceof LiveError ? err.message : `It couldn't be put together: ${(err as Error).message}`),
     )
     return () => {
       live = false
     }
-  }, [files])
+  }, [files, source])
 
   useEffect(() => {
     if (!doc) return

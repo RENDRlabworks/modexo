@@ -1,3 +1,4 @@
+import { fetchJson, fetchRegistry, fill, templateForPage } from './registry'
 import type { CodeFile } from './types'
 
 /**
@@ -305,7 +306,7 @@ export function dedupeImports(code: string): string {
 }
 
 /** The page to load in the sandbox. Throws LiveError when the code can't be put together. */
-export async function buildLive(saved: CodeFile[], dark: boolean): Promise<string> {
+export async function buildLive(saved: CodeFile[], dark: boolean, source = ''): Promise<string> {
   const parts = saved.flatMap((f, i) => splitBundle(f).map((p) => ({ ...p, label: f.name || `File ${i + 1}` })))
   const files = parts.map((p) => p.file)
   const html = files.filter((f) => kindOf(f) === 'html')
@@ -361,7 +362,21 @@ export async function buildLive(saved: CodeFile[], dark: boolean): Promise<strin
     throw new LiveError(missing.get(spec) ?? `It imports ${spec}, which isn't saved with this component. Add that file's code to run it live.`)
   }
 
-  // Fetch the shadcn/ui components and hooks the saved code uses but doesn't include, and theirs in turn.
+  // Fetch the files the saved code imports but doesn't include, and theirs in turn: from the registry
+  // of the library it was saved from, then from shadcn/ui for its base components and hooks.
+  const library = source ? await templateForPage(source).catch(() => null) : null
+  const host = (() => {
+    try {
+      return new URL(source).hostname.replace(/^www\./, '')
+    } catch {
+      return 'its library'
+    }
+  })()
+  const fromLibrary = async (name: string) => {
+    if (!library) return null
+    const found = await fetchRegistry([fill(library, name)], fetchJson).catch(() => null)
+    return found?.files.length ? found.files : null
+  }
   const asked = new Set<string>()
   let round = [...mods]
   while (round.length) {
@@ -370,31 +385,43 @@ export async function buildLive(saved: CodeFile[], dark: boolean): Promise<strin
       // Imports a bundled block repeats, or of names it declares itself, need nothing fetched.
       for (const x of dedupeImports(m.code).matchAll(IMPORT_RE)) {
         const spec = x[4]
-        const name = SHADCN_RE.exec(spec)?.[1]
-        if (!name || !isLocal(spec) || findLocal(spec, importedNames(x[2] ?? ''), m) || asked.has(name)) continue
+        if (!isLocal(spec) || /\.(css|scss|sass|less)$/.test(spec) || findLocal(spec, importedNames(x[2] ?? ''), m)) continue
+        const name = baseOf(spec)
+        if (!name || asked.has(name) || (!library && !SHADCN_RE.test(spec))) continue
         asked.add(name)
         wants.push({ spec, name })
       }
     }
     const got = await Promise.all(
-      wants.map(({ spec, name }) =>
-        fetchShadcn(name).then(
-          (files) => {
-            if (!files?.length) missing.set(spec, `It imports ${spec}, which isn't saved with this component and isn't a shadcn/ui component. Add that file's code to run it live.`)
-            return files ?? []
-          },
-          () => {
-            missing.set(spec, `It uses ${spec} from shadcn/ui, which didn't load. Check your connection and retry.`)
-            return []
-          },
-        ),
-      ),
+      wants.map(async ({ spec, name }) => {
+        const own = await fromLibrary(name)
+        if (own) return own.map((file) => ({ file, label: `${host} ${file.name}` }))
+        const shadcn = SHADCN_RE.exec(spec)?.[1]
+        if (!shadcn) {
+          missing.set(spec, `It imports ${spec}, which isn't saved with this component and ${host} doesn't publish it. Add that file's code to run it live.`)
+          return []
+        }
+        try {
+          const files = await fetchShadcn(shadcn)
+          if (!files?.length) missing.set(spec, `It imports ${spec}, which isn't saved with this component and isn't a shadcn/ui component. Add that file's code to run it live.`)
+          return (files ?? []).map((file) => ({ file, label: `shadcn/ui ${file.name}` }))
+        } catch {
+          missing.set(spec, `It uses ${spec} from shadcn/ui, which didn't load. Check your connection and retry.`)
+          return []
+        }
+      }),
     )
-    round = got.flat().map((file) => {
-      const m: Mod = { id: `modexo-local/${mods.length}`, label: `shadcn/ui ${file.name}`, file, code: file.content, exports: exportsOf(file.content), imports: new Set() }
+    round = []
+    for (const { file, label } of got.flat()) {
+      if (kindOf(file) === 'css') {
+        css.push(file.content)
+        continue
+      }
+      if (mods.some((o) => o.file.name === file.name)) continue
+      const m: Mod = { id: `modexo-local/${mods.length}`, label, file, code: file.content, exports: exportsOf(file.content), imports: new Set() }
       mods.push(m)
-      return m
-    })
+      round.push(m)
+    }
   }
 
   const bare = (spec: string) => {

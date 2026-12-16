@@ -205,6 +205,12 @@ async function handle(msg: ToBackground, sender: chrome.runtime.MessageSender): 
       if (blob.size > 60 * 1024 * 1024) throw new Error('That video is too large to save. Record a clip instead.')
       return blobToDataUrl(blob)
     }
+    case 'fetch-json': {
+      // Registries that don't allow pages on other sites to read them, when the site is allowed here.
+      const res = await fetch(msg.url)
+      if (!res.ok) throw new Error(`The site answered ${res.status}.`)
+      return res.json()
+    }
     case 'open-app':
       return openApp(msg.review, msg.inbox)
     case 'inbox-list':
