@@ -146,6 +146,78 @@ async function toOffscreen(msg: ToOffscreen) {
   throw new Error('The recorder did not start.')
 }
 
+/**
+ * Runs in the page itself: catches what its Copy buttons write, instead of the clipboard getting
+ * it. Covers the Clipboard API and the older execCommand('copy') with a copy event.
+ */
+function watchCopies() {
+  type Hooked = Window & { __modexoCopy?: { copies: string[]; undo: () => void } }
+  const w = window as Hooked
+  if (w.__modexoCopy) return null
+  const copies: string[] = []
+  const clip = navigator.clipboard
+  const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
+  const had = { writeText: clip && own(clip, 'writeText'), write: clip && own(clip, 'write') }
+  const exec = document.execCommand
+  const setData = DataTransfer.prototype.setData
+  if (clip) {
+    Object.defineProperty(clip, 'writeText', { configurable: true, writable: true, value: (t: string) => (copies.push(String(t)), Promise.resolve()) })
+    Object.defineProperty(clip, 'write', {
+      configurable: true,
+      writable: true,
+      value: async (items: ClipboardItem[]) => {
+        for (const it of items) if (it.types.includes('text/plain')) copies.push(await (await it.getType('text/plain')).text())
+      },
+    })
+  }
+  DataTransfer.prototype.setData = function (format: string, data: string) {
+    if (/^text(\/plain)?$/i.test(format)) copies.push(String(data))
+    return setData.call(this, format, data)
+  }
+  // A copy that only selects text: take the selection, and keep it off the clipboard.
+  document.execCommand = function (cmd: string, ...rest: unknown[]) {
+    if (String(cmd).toLowerCase() !== 'copy') return (exec as (...a: unknown[]) => boolean).call(document, cmd, ...rest)
+    const before = copies.length
+    const stop = (e: ClipboardEvent) => {
+      // The page's own copy listener has had its turn; nothing it set reaches the clipboard.
+      e.preventDefault()
+      e.stopImmediatePropagation()
+    }
+    window.addEventListener('copy', stop)
+    document.dispatchEvent(new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData: new DataTransfer() }))
+    window.removeEventListener('copy', stop)
+    if (copies.length === before) {
+      const a = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null
+      const picked = a && 'value' in a && typeof a.selectionStart === 'number' ? a.value.slice(a.selectionStart, a.selectionEnd ?? undefined) : ''
+      copies.push(picked || String(window.getSelection() ?? ''))
+    }
+    return true
+  }
+  w.__modexoCopy = {
+    copies,
+    undo: () => {
+      if (clip) {
+        if (had.writeText === false) delete (clip as unknown as Record<string, unknown>).writeText
+        if (had.write === false) delete (clip as unknown as Record<string, unknown>).write
+      }
+      DataTransfer.prototype.setData = setData
+      document.execCommand = exec
+    },
+  }
+  return null
+}
+
+/** Runs in the page: hands back what was caught and puts the clipboard calls back. */
+function readCopies(): string[] {
+  type Hooked = Window & { __modexoCopy?: { copies: string[]; undo: () => void } }
+  const w = window as Hooked
+  const hook = w.__modexoCopy
+  if (!hook) return []
+  hook.undo()
+  delete w.__modexoCopy
+  return hook.copies
+}
+
 async function handle(msg: ToBackground, sender: chrome.runtime.MessageSender): Promise<unknown> {
   switch (msg.type) {
     case 'start':
@@ -224,6 +296,17 @@ async function handle(msg: ToBackground, sender: chrome.runtime.MessageSender): 
       const res = await fetch(msg.url)
       if (!res.ok) throw new Error(`The site answered ${res.status}.`)
       return res.json()
+    }
+    case 'copy-watch':
+    case 'copy-read': {
+      const tabId = sender.tab?.id
+      if (tabId === undefined) throw new Error('No tab to read.')
+      const [r] = await chrome.scripting.executeScript({
+        target: { tabId, frameIds: [sender.frameId ?? 0] },
+        world: 'MAIN',
+        func: msg.type === 'copy-watch' ? watchCopies : readCopies,
+      })
+      return r?.result ?? null
     }
     case 'open-app':
       return openApp(msg.review, msg.inbox)

@@ -4,6 +4,7 @@ import { sortBlocks, withRegistry } from './code'
 import { pickElement, shootElement } from './element'
 import { findPreview } from './preview'
 import { openCodeTab } from './tabs'
+import { copiedCode } from './copy'
 import { closeToast, guessName, screenshot, toast } from './ui'
 
 /**
@@ -18,12 +19,19 @@ export async function saveComponent() {
     const target = findPreview(sortBlocks().code.map((b) => b.el))
     const shot = target ? await shootElement(target) : { image: await screenshot(), reference: null }
     // Then the code, opening the Code tab when the code only appears there.
-    const back = await openCodeTab(target, () => sortBlocks().code.length)
+    const opened = await openCodeTab(target, () => sortBlocks().code.length)
     const { code, installs } = sortBlocks()
-    await back?.()
-    const install = installs[0] ?? null
-    const cmd = install ? cleanInstall(install.text) : ''
-    const files: CodeFile[] = code.map((b) => ({ name: b.name, lang: b.lang, content: b.text }))
+    let files: CodeFile[] = code.map((b) => ({ name: b.name, lang: b.lang, content: b.text }))
+    let installTexts = installs.map((b) => b.text)
+    // No code to read on the page: take what the site's own Copy buttons give.
+    if (!files.length) {
+      const copied = await copiedCode(opened?.panel ?? null)
+      files = copied.files
+      installTexts = [...installTexts, ...copied.installs]
+    }
+    await opened?.back()
+    const installText = installTexts[0] ?? ''
+    const cmd = installText ? cleanInstall(installText) : ''
     const merged = await withRegistry(files, cmd)
     const name = guessName()
     const capture: CaptureInput = {
@@ -35,7 +43,7 @@ export async function saveComponent() {
       clip: '',
       files: merged.files,
       installCommand: cmd,
-      dependencies: [...new Set([...(install ? packagesOf(install.text) : []), ...merged.dependencies])],
+      dependencies: [...new Set([...(installText ? packagesOf(installText) : []), ...merged.dependencies])],
       reference: shot.reference,
       auto: true,
     }
