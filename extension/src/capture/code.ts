@@ -1,6 +1,6 @@
 import { send, type CaptureInput, type CodeFile } from '../shared'
 import { cleanInstall, findBlocks, packagesOf, type Block } from './codeblocks'
-import { fetchRegistry, registryUrls, type Fetcher } from '../../../src/registry'
+import { fetchRegistry, indexUrls, registryUrls, type Fetcher } from '../../../src/registry'
 import { pickElement, shootElement } from './element'
 import { el, guessName, onEscape, savedToast, screenshot, toast, ui } from './ui'
 
@@ -33,9 +33,24 @@ const getJson: Fetcher = async (url) => {
  */
 export async function withRegistry(files: CodeFile[], installCommand: string): Promise<{ files: CodeFile[]; dependencies: string[] }> {
   try {
-    const found = await fetchRegistry(await registryUrls(location.href, installCommand), getJson)
-    if (!found) return { files, dependencies: [] }
     const same = (a: string, b: string) => a.replace(/\s+/g, '') === b.replace(/\s+/g, '')
+    let found = await fetchRegistry(await registryUrls(location.href, installCommand), getJson)
+    if (!found) {
+      // Found by name in the library's index, which can list a TypeScript, JavaScript, Tailwind and
+      // CSS variant: the one that matches most of the code the page shows, else the first
+      // (TypeScript and Tailwind when there is one).
+      const variants = await Promise.all((await indexUrls(location.href, getJson)).map((url) => fetchRegistry([url], getJson)))
+      const overlap = (v: NonNullable<typeof found>) =>
+        v.files.filter((r) => files.some((f) => same(r.content, f.content))).reduce((n, r) => n + r.content.length, 0)
+      let best = -1
+      for (const v of variants) {
+        if (v && overlap(v) > best) {
+          found = v
+          best = overlap(v)
+        }
+      }
+    }
+    if (!found) return { files, dependencies: [] }
     const own = files.filter((f) => !found.files.some((r) => same(r.content, f.content)))
     return { files: [...own, ...found.files.filter((r) => !own.some((f) => f.name && f.name === r.name))], dependencies: found.dependencies }
   } catch {

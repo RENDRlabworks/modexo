@@ -3,6 +3,7 @@ import { cleanInstall, packagesOf } from './codeblocks'
 import { sortBlocks, withRegistry } from './code'
 import { pickElement, shootElement } from './element'
 import { findPreview } from './preview'
+import { openCodeTab } from './tabs'
 import { closeToast, guessName, screenshot, toast } from './ui'
 
 /**
@@ -13,15 +14,17 @@ import { closeToast, guessName, screenshot, toast } from './ui'
 export async function saveComponent() {
   toast('Saving component…', { busy: true, stay: true })
   try {
+    // The thumbnail first, while the demo is showing.
+    const target = findPreview(sortBlocks().code.map((b) => b.el))
+    const shot = target ? await shootElement(target) : { image: await screenshot(), reference: null }
+    // Then the code, opening the Code tab when the code only appears there.
+    const back = await openCodeTab(target, () => sortBlocks().code.length)
     const { code, installs } = sortBlocks()
+    await back?.()
     const install = installs[0] ?? null
     const cmd = install ? cleanInstall(install.text) : ''
     const files: CodeFile[] = code.map((b) => ({ name: b.name, lang: b.lang, content: b.text }))
-    // Looked up while the thumbnail is taken.
-    const registry = withRegistry(files, cmd)
-    const target = findPreview(code.map((b) => b.el))
-    const shot = target ? await shootElement(target) : { image: await screenshot(), reference: null }
-    const merged = await registry
+    const merged = await withRegistry(files, cmd)
     const name = guessName()
     const capture: CaptureInput = {
       kind: merged.files.length ? 'code' : 'element',
