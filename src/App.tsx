@@ -50,6 +50,7 @@ import { AiSettingsSheet } from './components/AiSettings'
 import { entryZip, estimateTokens, formatTokens, projectBundle, projectZip, type ProjectPart } from './bundle'
 import { copyText } from './clipboard'
 import { ruleFill } from './autofill'
+import { entryFromCapture } from './oneclick'
 
 type SheetState =
   /** captureId: the extension inbox item this form came from, removed from the inbox once saved. */
@@ -588,7 +589,8 @@ export default function App() {
   )
 
   const saveEntry = useCallback(
-    async (input: Entry, intoId?: string) => {
+    /** `quiet` saves come from the extension on their own: they get the toast given and never join the open project. */
+    async (input: Entry, intoId?: string, quiet?: { toast: (into?: Project) => string }) => {
       // Keep upload paths for media that did not change, so sync does not upload it again.
       const prev = (state.current.entries ?? []).find((e) => e.id === input.id)
       const entry: Entry = {
@@ -607,7 +609,7 @@ export default function App() {
       })
       // A project picked in the extension, else the project open while adding, gets the component too.
       const picked = intoId ? state.current.projects.find((p) => p.id === intoId) : undefined
-      const into = picked ?? (added && project ? project : undefined)
+      const into = picked ?? (added && project && !quiet ? project : undefined)
       if (into) await addToProject(into.id, entry.id)
       if (added) {
         if (!passes(entry)) {
@@ -619,18 +621,58 @@ export default function App() {
         window.scrollTo({ top: 0, behavior: 'smooth' })
       }
       toast(
-        into
-          ? added
-            ? `Added to library and ${into.name}`
-            : `Saved and added to ${into.name}`
-          : added
-            ? 'Added to library'
-            : 'Changes saved',
+        quiet
+          ? quiet.toast(into)
+          : into
+            ? added
+              ? `Added to library and ${into.name}`
+              : `Saved and added to ${into.name}`
+            : added
+              ? 'Added to library'
+              : 'Changes saved',
       )
       requestSync()
     },
     [passes, toast, sync, project, addToProject],
   )
+
+  // One-click saves from the extension join the library as soon as Modexo sees them, with no review.
+  // One that fails stays in Inbox to add by hand, and isn't tried again until the page reloads.
+  const imported = useRef(new Set<string>())
+  const entriesReady = entries !== null
+  useEffect(() => {
+    if (!entriesReady) return
+    const due = inbox.filter((c) => c.auto && !imported.current.has(c.id))
+    if (!due.length) return
+    due.forEach((c) => imported.current.add(c.id))
+    ;(async () => {
+      for (const s of due) {
+        try {
+          const c = await ext.getCapture(s.id)
+          const made = await entryFromCapture(c, state.current.entries ?? [])
+          if (made) {
+            const { entry, updated } = made
+            await saveEntry(entry, c.retakeOf ? undefined : c.project?.id, {
+              toast: (into) =>
+                c.retakeOf
+                  ? `New thumbnail for ${entry.name}`
+                  : updated
+                    ? into
+                      ? `Updated ${entry.name} and added it to ${into.name}`
+                      : `Updated ${entry.name}`
+                    : into
+                      ? `Added ${entry.name} to your library and ${into.name}`
+                      : `Added ${entry.name} to your library`,
+            })
+          }
+          await ext.removeCapture(s.id)
+        } catch (err) {
+          toast(`${s.name || 'A capture'} could not be added on its own, so it waits in Inbox. ${(err as Error).message}`, 'error')
+        }
+      }
+      refreshInbox()
+    })()
+  }, [inbox, entriesReady, saveEntry, toast, refreshInbox])
 
   /** Runs the rules over the whole library and fills fields that are still empty. */
   const fillMissing = useCallback(async () => {

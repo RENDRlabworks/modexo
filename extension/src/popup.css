@@ -11,6 +11,15 @@ header { display: flex; align-items: center; gap: 8px; padding: 4px 4px 8px 6px;
 .target span { color: #a1a1aa; font-size: 12px; white-space: nowrap; }
 .target select { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid #27272a; border-radius: 7px; background: #09090b; color: #fafafa; font: inherit; }
 .target select:focus-visible { outline: 2px solid #c8f53c; outline-offset: 1px; }
+.save { display: flex; align-items: center; gap: 8px; width: 100%; margin: 0 0 4px; padding: 12px 12px; border: 0; border-radius: 12px; background: #c8f53c; color: #0a0f00; text-align: left; }
+.save:hover { background: #d6ff5c; }
+.save:focus-visible { outline: 2px solid #fafafa; outline-offset: 2px; }
+.save-text { flex: 1; display: flex; flex-direction: column; }
+.save b { font-weight: 600; }
+.save small { color: rgba(10,15,0,.68); font-size: 12px; }
+.save kbd { font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; color: rgba(10,15,0,.68); }
+.save kbd:empty { display: none; }
+.or { padding: 10px 10px 4px; color: #71717a; font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: .04em; }
 nav { display: flex; flex-direction: column; gap: 2px; }
 nav button { display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto; column-gap: 8px; text-align: left; padding: 9px 10px; border: 0; border-radius: 10px; background: transparent; }
 nav button:hover, nav button:focus-visible { background: #18181b; outline: none; }
@@ -26,5 +35,5 @@ nav kbd:empty { display: none; }
 #error { margin: 6px 4px 0; padding: 8px 10px; border-radius: 8px; background: rgba(229,72,77,.12); color: #fda4af; font-size: 12px; }
 footer { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 10px 4px 2px 6px; border-top: 1px solid #27272a; }
 #count { flex: 1; color: #a1a1aa; font-size: 12px; }
-.open { border: 0; border-radius: 8px; padding: 7px 12px; background: #c8f53c; color: #0a0f00; font-weight: 600; }
-.open:hover { background: #d6ff5c; }
+.open { border: 0; border-radius: 8px; padding: 7px 12px; background: #18181b; color: #fafafa; font-weight: 500; }
+.open:hover { background: #27272a; }

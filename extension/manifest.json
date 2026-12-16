@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Modexo",
   "short_name": "Modexo",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "Save UI components from any page to your Modexo library: screenshots, code, HTML and CSS, and clips.",
   "minimum_chrome_version": "116",
   "icons": { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png", "128": "icons/icon-128.png" },
@@ -14,8 +14,9 @@
   "content_scripts": [{ "matches": ["https://modexo.dev/*"], "js": ["bridge.js"], "run_at": "document_start" }],
   "commands": {
     "_execute_action": { "suggested_key": { "default": "Alt+Shift+M" }, "description": "Open the Modexo menu" },
-    "capture-area": { "suggested_key": { "default": "Alt+Shift+S" }, "description": "Screenshot an area" },
+    "save-component": { "suggested_key": { "default": "Alt+Shift+S" }, "description": "Save component: code, thumbnail and details in one go" },
+    "capture-area": { "suggested_key": { "default": "Alt+Shift+D" }, "description": "Screenshot an area" },
     "capture-element": { "suggested_key": { "default": "Alt+Shift+E" }, "description": "Pick an element" },
-    "capture-code": { "suggested_key": { "default": "Alt+Shift+C" }, "description": "Save code blocks" }
+    "capture-code": { "description": "Pick code blocks by hand" }
   }
 }

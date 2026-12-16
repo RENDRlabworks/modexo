@@ -86,7 +86,8 @@ async function store(input: CaptureInput) {
   }
   await inbox.put(c)
   await inboxChanged()
-  if ((await getSettings()).reviewNow) await openApp(c.id)
+  // One-click saves skip review: the app adds them on its own.
+  if (!c.auto && (await getSettings()).reviewNow) await openApp(c.id)
   return { id: c.id, count: await inbox.count(), project: c.project?.name ?? '' }
 }
 
@@ -156,6 +157,19 @@ async function handle(msg: ToBackground, sender: chrome.runtime.MessageSender): 
     }
     case 'save':
       return store(msg.capture)
+    case 'retake': {
+      const waiting = await inbox.get(msg.id).catch(() => undefined)
+      const image = dataUrlToBlob(msg.capture.image)
+      if (!image) throw new Error('The screenshot could not be read.')
+      if (waiting) {
+        // Not added yet: change it where it waits.
+        await inbox.put({ ...waiting, image, thumb: await makeThumb(image), reference: msg.capture.reference ?? waiting.reference })
+        await inboxChanged()
+        return { id: waiting.id }
+      }
+      // Already in the library: the app swaps the picture on the component it made.
+      return store({ ...msg.capture, auto: true, retakeOf: msg.id })
+    }
     case 'clip-start': {
       const tabId = sender.tab?.id
       if (tabId === undefined) throw new Error('No tab to record.')
@@ -254,6 +268,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 })
 
 const COMMANDS: Record<string, Mode> = {
+  'save-component': 'component',
   'capture-area': 'area',
   'capture-element': 'element',
   'capture-code': 'code',

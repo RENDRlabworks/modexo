@@ -12,7 +12,7 @@ export interface Reference {
 }
 
 export type CaptureKind = 'area' | 'element' | 'code' | 'clip' | 'video'
-export type Mode = 'area' | 'element' | 'code' | 'clip' | 'video'
+export type Mode = 'component' | 'area' | 'element' | 'code' | 'clip' | 'video'
 
 /** What a capture holds before it is stored. Media travel as data URLs, since messages can't carry Blobs. */
 export interface CaptureInput {
@@ -26,6 +26,10 @@ export interface CaptureInput {
   installCommand: string
   dependencies: string[]
   reference: Reference | null
+  /** Saved with one click: the app adds it to the library on its own, with no review. */
+  auto?: boolean
+  /** A new thumbnail for a component already added from the capture with this id. */
+  retakeOf?: string
 }
 
 /** A project in the Modexo app, as the app last shared it. */
@@ -57,6 +61,8 @@ export interface CaptureSummary {
   files: number
   hasClip: boolean
   project: ProjectRef | null
+  auto: boolean
+  retakeOf: string
 }
 
 /** A region of the page in CSS pixels, relative to the viewport. */
@@ -116,6 +122,8 @@ export type ToBackground =
   /** Screenshot of the visible tab, cropped to rect (CSS pixels) when given. */
   | { type: 'shot'; rect?: Rect; viewport: { w: number; h: number } }
   | { type: 'save'; capture: CaptureInput }
+  /** Swaps the thumbnail of a one-click capture, in the inbox or, once added, in the library. */
+  | { type: 'retake'; id: string; capture: CaptureInput }
   | { type: 'clip-start'; rect: Rect; viewport: { w: number; h: number }; meta: PageMeta }
   | { type: 'clip-stop'; cancel?: boolean }
   | { type: 'fetch-video'; url: string }

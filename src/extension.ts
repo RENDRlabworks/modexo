@@ -28,6 +28,10 @@ export interface CaptureSummary {
   hasClip: boolean
   /** The project picked in the extension when this was captured. Missing from older extensions. */
   project?: ProjectRef | null
+  /** Saved with one click: added to the library on its own, with no review. */
+  auto?: boolean
+  /** A new thumbnail for the component added from the capture with this id. */
+  retakeOf?: string
 }
 
 export interface Capture {
@@ -44,6 +48,8 @@ export interface Capture {
   dependencies: string[]
   reference: Reference | null
   project?: ProjectRef | null
+  auto?: boolean
+  retakeOf?: string
 }
 
 const APP = 'modexo-app'
