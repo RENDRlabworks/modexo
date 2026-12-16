@@ -207,6 +207,33 @@ function watchCopies() {
   return null
 }
 
+/**
+ * Runs in the page: code editors draw only the lines on screen, so each one's whole text is
+ * written onto its element, where the capture script (which can't see the page's objects) reads it.
+ */
+function markEditors() {
+  type View = { state?: { doc?: { toString(): string } } }
+  // Where CodeMirror 6 keeps its view on the element: cmTile from 6.39, cmView before.
+  type Node6 = Element & { cmTile?: { root?: { view?: View } }; cmView?: { view?: View; rootView?: { view?: View } } }
+  for (const el of Array.from(document.querySelectorAll<Node6>('.cm-content'))) {
+    try {
+      const doc = (el.cmTile?.root?.view ?? el.cmView?.rootView?.view ?? el.cmView?.view)?.state?.doc
+      if (doc) el.setAttribute('data-modexo-text', doc.toString())
+    } catch {
+      /* not a CodeMirror we know */
+    }
+  }
+  for (const el of Array.from(document.querySelectorAll<Element & { CodeMirror?: { getValue(): string } }>('.CodeMirror'))) {
+    try {
+      const code = el.querySelector('.CodeMirror-code')
+      if (code && el.CodeMirror) code.setAttribute('data-modexo-text', el.CodeMirror.getValue())
+    } catch {
+      /* not a CodeMirror we know */
+    }
+  }
+  return null
+}
+
 /** Runs in the page: hands back what was caught and puts the clipboard calls back. */
 function readCopies(): string[] {
   type Hooked = Window & { __modexoCopy?: { copies: string[]; undo: () => void } }
@@ -296,6 +323,12 @@ async function handle(msg: ToBackground, sender: chrome.runtime.MessageSender): 
       const res = await fetch(msg.url)
       if (!res.ok) throw new Error(`The site answered ${res.status}.`)
       return res.json()
+    }
+    case 'read-editors': {
+      const tabId = sender.tab?.id
+      if (tabId === undefined) throw new Error('No tab to read.')
+      await chrome.scripting.executeScript({ target: { tabId, frameIds: [sender.frameId ?? 0] }, world: 'MAIN', func: markEditors })
+      return null
     }
     case 'copy-watch':
     case 'copy-read': {

@@ -64,10 +64,10 @@ export function filesFromCopy(text: string): { files: CodeFile[]; installs: stri
 }
 
 /**
- * The code a page's Copy buttons give: first the ones in the code panel, then, when those give
- * nothing, a "Copy for AI" or "Copy code" button anywhere on the page.
+ * The code a page's Copy buttons give: the ones in the code panel, then, with `pageWide` and when
+ * those give nothing, a "Copy for AI" or "Copy code" button anywhere on the page.
  */
-export async function copiedCode(panel: ParentNode | null): Promise<{ files: CodeFile[]; installs: string[] }> {
+export async function copiedCode(panel: ParentNode | null, pageWide: boolean): Promise<{ files: CodeFile[]; installs: string[] }> {
   const out = { files: [] as CodeFile[], installs: [] as string[] }
   const add = (texts: string[]) => {
     for (const t of texts) {
@@ -77,6 +77,6 @@ export async function copiedCode(panel: ParentNode | null): Promise<{ files: Cod
     }
   }
   if (panel) add(await pressAndCatch(buttons(panel, /^copy(\s+(code|file|source))?$/i)))
-  if (!out.files.length) add(await pressAndCatch(buttons(document, /^copy (for ai|code|source|component)$/i).slice(0, 1)))
+  if (!out.files.length && pageWide) add(await pressAndCatch(buttons(document, /^copy (for ai|code|source|component)$/i).slice(0, 1)))
   return out
 }

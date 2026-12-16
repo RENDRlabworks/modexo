@@ -131,6 +131,8 @@ export type ToBackground =
   /** Catches what the page's own Copy buttons copy, in the sender's tab, until copy-read. */
   | { type: 'copy-watch' }
   | { type: 'copy-read' }
+  /** Has the page's code editors write their whole text onto their elements, for reading. */
+  | { type: 'read-editors' }
   | { type: 'open-app'; review?: string; inbox?: boolean }
   | { type: 'inbox-list' }
   | { type: 'inbox-get'; id: string }

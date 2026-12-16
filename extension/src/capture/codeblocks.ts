@@ -91,6 +91,8 @@ const EDITOR = '.cm-content, .CodeMirror-code'
 const EDITOR_LINE = '.cm-line, .CodeMirror-line'
 
 function textOf(el: Element): string {
+  // The whole file, put there by the page's own editor (see read-editors in the background).
+  if (el.matches(EDITOR) && el.hasAttribute('data-modexo-text')) return (el.getAttribute('data-modexo-text') ?? '').replace(/\s+$/, '')
   if (el.matches(EDITOR)) return Array.from(el.querySelectorAll(EDITOR_LINE), (l) => (l.textContent ?? '').replace(/\u00a0/g, ' ')).join('\n').replace(/\s+$/, '')
   const copy = el.cloneNode(true) as Element
   copy
