@@ -40,7 +40,8 @@ const listOf = (tab: Element) => tab.closest('[role="tablist"]') ?? tab.parentEl
 
 /**
  * Opens the Code tab next to the demo (or the page's first one) when its code isn't on the page
- * yet. Resolves to its panel and a function that switches back, or null when nothing was opened.
+ * yet. Resolves to its panel and a function that switches back (doing nothing when it was not
+ * opened here), or null when the page has no Code tab.
  */
 export async function openCodeTab(
   near: Element | null,
@@ -52,9 +53,10 @@ export async function openCodeTab(
   let tab: HTMLElement | undefined
   for (let n = near?.parentElement ?? null, i = 0; n && i < 8 && !tab; n = n.parentElement, i++) tab = tabs.find((t) => n!.contains(t))
   tab ??= tabs[0]
-  if (selected(tab)) return null
+  const stay = { panel: panelOf(tab), back: async () => {} }
+  if (selected(tab)) return stay
   // Its code is already on the page, hidden: nothing to open.
-  if (panelOf(tab)?.querySelector('pre')) return null
+  if (panelOf(tab)?.querySelector('pre')) return stay
 
   const list = listOf(tab)
   const back = Array.from(list?.querySelectorAll<HTMLElement>('[role="tab"]') ?? []).find((t) => t !== tab && selected(t))

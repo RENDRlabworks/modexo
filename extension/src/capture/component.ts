@@ -20,15 +20,22 @@ export async function saveComponent() {
     const shot = target ? await shootElement(target) : { image: await screenshot(), reference: null }
     // Then the code, opening the Code tab when the code only appears there.
     const opened = await openCodeTab(target, () => sortBlocks().code.length)
+    // Code editors only draw the lines on screen: have them hand over the whole file.
+    await send({ type: 'read-editors' }).catch(() => null)
     const { code, installs } = sortBlocks()
     let files: CodeFile[] = code.map((b) => ({ name: b.name, lang: b.lang, content: b.text }))
     let installTexts = installs.map((b) => b.text)
-    // No code to read on the page: take what the site's own Copy buttons give.
-    if (!files.length) {
-      const copied = await copiedCode(opened?.panel ?? null)
-      files = copied.files
-      installTexts = [...installTexts, ...copied.installs]
+    // The site's own Copy buttons give whole files, where the page can show code cut short. They
+    // stand in for the code tab's blocks, and, when nothing could be read, a page-wide "Copy for
+    // AI" button is tried too.
+    const panel = opened?.panel ?? null
+    const copied = await copiedCode(panel, !files.length)
+    if (copied.files.length) {
+      files = [...code.filter((b) => !panel?.contains(b.el)).map((b) => ({ name: b.name, lang: b.lang, content: b.text })), ...copied.files]
+      // A name the page showed for the same file is kept.
+      for (const f of files) if (!f.name) f.name = code.find((b) => b.name && panel?.contains(b.el) && sameStart(b.text, f.content))?.name ?? ''
     }
+    installTexts = [...installTexts, ...copied.installs]
     await opened?.back()
     const installText = installTexts[0] ?? ''
     const cmd = installText ? cleanInstall(installText) : ''
@@ -61,6 +68,12 @@ export async function saveComponent() {
     closeToast()
     throw err
   }
+}
+
+/** Whether two copies of a file start the same way, for matching a cut-short copy to a whole one. */
+const sameStart = (a: string, b: string) => {
+  const head = (t: string) => t.replace(/\s+/g, '').slice(0, 200)
+  return head(a).length > 20 && head(a) === head(b)
 }
 
 /** Picks a different thumbnail for a component saved a moment ago. */
