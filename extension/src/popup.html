@@ -22,10 +22,15 @@
       <span>Save to</span>
       <select id="target" aria-label="Save captures to"><option value="">Library</option></select>
     </label>
+    <button id="save" class="save" data-mode="component">
+      <span class="save-text"><b>Save component</b><small>Code, thumbnail and details in one click</small></span>
+      <kbd data-cmd="save-component"></kbd>
+    </button>
+    <div class="or">Or capture by hand</div>
     <nav id="modes">
       <button data-mode="area"><b>Screenshot an area</b><small>Drag over what you want</small><kbd data-cmd="capture-area"></kbd></button>
       <button data-mode="element"><b>Pick an element</b><small>Screenshot plus its HTML and CSS</small><kbd data-cmd="capture-element"></kbd></button>
-      <button data-mode="code"><b>Save code blocks</b><small>Tick the code and install command to keep</small><kbd data-cmd="capture-code"></kbd></button>
+      <button data-mode="code"><b>Pick code blocks</b><small>Tick the code and install command to keep</small><kbd data-cmd="capture-code"></kbd></button>
       <button data-mode="clip"><b>Record a clip</b><small>Part of the page, up to 20 seconds</small></button>
       <button data-mode="video"><b>Save a video</b><small>The video file from a post, when the site allows it</small></button>
     </nav>

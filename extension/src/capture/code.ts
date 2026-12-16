@@ -16,10 +16,6 @@ const EXT: Record<string, string> = {
   python: 'py',
 }
 
-/**
- * Lists every code block on the page with a tick box, then hands off to the element picker so the
- * thumbnail is just the component, not the whole page. Cancelling the picker comes back here.
- */
 /** Reads JSON from the page's context first (same-site registries need no permission), then from the extension. */
 const getJson: Fetcher = async (url) => {
   try {
@@ -35,7 +31,7 @@ const getJson: Fetcher = async (url) => {
  * Adds the component's complete files from its library's registry, when it publishes one. Code blocks
  * that repeat a registry file are dropped in favour of the registry's copy, which has its real path.
  */
-async function withRegistry(files: CodeFile[], installCommand: string): Promise<{ files: CodeFile[]; dependencies: string[] }> {
+export async function withRegistry(files: CodeFile[], installCommand: string): Promise<{ files: CodeFile[]; dependencies: string[] }> {
   try {
     const found = await fetchRegistry(await registryUrls(location.href, installCommand), getJson)
     if (!found) return { files, dependencies: [] }
@@ -47,16 +43,26 @@ async function withRegistry(files: CodeFile[], installCommand: string): Promise<
   }
 }
 
+/** The page's code blocks, and its install commands with repeats dropped. */
+export function sortBlocks() {
+  const blocks = findBlocks()
+  const code = blocks.filter((b) => !b.install)
+  // npm, pnpm and yarn tabs often repeat the same install: keep the first of each package list.
+  const installs: Block[] = []
+  for (const b of blocks.filter((x) => x.install)) {
+    const key = packagesOf(b.text).join(' ') || cleanInstall(b.text)
+    if (!installs.some((i) => (packagesOf(i.text).join(' ') || cleanInstall(i.text)) === key)) installs.push(b)
+  }
+  return { code, installs }
+}
+
+/**
+ * Lists every code block on the page with a tick box, then hands off to the element picker so the
+ * thumbnail is just the component, not the whole page. Cancelling the picker comes back here.
+ */
 export function pickCode(): Promise<void> {
   return new Promise((resolve) => {
-    const blocks = findBlocks()
-    const code = blocks.filter((b) => !b.install)
-    // npm, pnpm and yarn tabs often repeat the same install: keep the first of each package list.
-    const installs: Block[] = []
-    for (const b of blocks.filter((x) => x.install)) {
-      const key = packagesOf(b.text).join(' ') || cleanInstall(b.text)
-      if (!installs.some((i) => (packagesOf(i.text).join(' ') || cleanInstall(i.text)) === key)) installs.push(b)
-    }
+    const { code, installs } = sortBlocks()
     const picked = new Set<Block>(code)
     let install: Block | null = installs[0] ?? null
     const names = new Map<Block, string>(code.map((b) => [b, b.name]))

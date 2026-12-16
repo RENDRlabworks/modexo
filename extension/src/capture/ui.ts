@@ -16,6 +16,8 @@ kbd { font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; padding: 1px 5p
 .dot { width: 8px; height: 8px; border-radius: 50%; background: #c8f53c; flex: none; }
 .dot.rec { background: #e5484d; animation: blink 1s steps(2) infinite; }
 @keyframes blink { 50% { opacity: .3 } }
+.dot.busy { animation: pulse 900ms ease-in-out infinite alternate; }
+@keyframes pulse { to { opacity: .25 } }
 .btn { all: unset; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 8px; background: rgba(255,255,255,.08); color: #fafafa; font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap; }
 .btn:hover { background: rgba(255,255,255,.14); }
 .btn:focus-visible { outline: 2px solid #c8f53c; outline-offset: 2px; }
@@ -164,28 +166,43 @@ export interface Rect {
 export const screenshot = (rect?: Rect) =>
   hidden(() => send<string>({ type: 'shot', rect, viewport: viewport() }))
 
+interface ToastAction {
+  label: string
+  run: () => void
+}
+
 let toastTimer = 0
 let toastNode: HTMLElement | null = null
 
 export function toast(
   text: string,
-  opts: { sub?: string; action?: { label: string; run: () => void }; error?: boolean; stay?: boolean } = {},
+  opts: { sub?: string; action?: ToastAction; actions?: ToastAction[]; error?: boolean; stay?: boolean; busy?: boolean } = {},
 ) {
   toastNode?.remove()
   clearTimeout(toastTimer)
   const close = el('button', { class: 'btn icon', ariaLabel: 'Close', textContent: '✕' })
+  // The last action is the main one.
+  const actions = opts.actions ?? (opts.action ? [opts.action] : [])
   const node = el(
     'div',
     { class: `toast${opts.error ? ' error' : ''}`, role: opts.error ? 'alert' : 'status' },
-    el('span', { class: 'dot' }),
+    el('span', { class: `dot${opts.busy ? ' busy' : ''}` }),
     el('div', { class: 'toast-text' }, text, opts.sub ? el('small', { textContent: opts.sub }) : null),
-    opts.action ? el('button', { class: 'btn accent', textContent: opts.action.label, onclick: () => (node.remove(), opts.action!.run()) }) : null,
-    close,
+    ...actions.map((a, i) =>
+      el('button', { class: `btn${i === actions.length - 1 ? ' accent' : ''}`, textContent: a.label, onclick: () => (node.remove(), a.run()) }),
+    ),
+    opts.busy ? null : close,
   )
   close.onclick = () => node.remove()
   ui().append(node)
   toastNode = node
   if (!opts.stay) toastTimer = window.setTimeout(() => node.remove(), 7000)
+}
+
+export const closeToast = () => {
+  clearTimeout(toastTimer)
+  toastNode?.remove()
+  toastNode = null
 }
 
 export function savedToast(id: string, what: string, project = '') {

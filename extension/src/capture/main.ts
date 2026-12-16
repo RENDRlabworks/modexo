@@ -1,6 +1,7 @@
 import { send, type CaptureInput, type Mode, type ToTab } from '../shared'
 import { clipEnded, recordClip } from './clip'
 import { pickCode } from './code'
+import { saveComponent } from './component'
 import { pickElement, shootElement } from './element'
 import { selectRegion } from './region'
 import { guessName, savedToast, screenshot, toast } from './ui'
@@ -49,6 +50,7 @@ async function save(part: Partial<CaptureInput> & Pick<CaptureInput, 'kind'>, wh
 }
 
 const MODES: Record<Mode, () => Promise<void>> = {
+  component: saveComponent,
   area,
   element,
   code: pickCode,
