@@ -41,7 +41,7 @@ const LANG_ALIASES: Record<string, string> = {
   kotlin: 'kotlin',
 }
 
-const FILE_RE = /^[\w@./[\]-]*[\w-]+\.(tsx?|jsx?|mjs|cjs|css|scss|html|vue|svelte|json|md|mdx|sh|glsl|frag|vert)$/i
+export const FILE_RE = /^[\w@./[\]-]*[\w-]+\.(tsx?|jsx?|mjs|cjs|css|scss|html|vue|svelte|json|md|mdx|sh|glsl|frag|vert)$/i
 
 function langOf(el: Element): string {
   for (let n: Element | null = el, i = 0; n && i < 4; n = n.parentElement, i++) {
@@ -86,7 +86,12 @@ function nameOf(el: Element, others: Element[]): string {
 }
 
 /** Text of a block without line-number gutters. */
+/** Code editors (CodeMirror 6 and 5) draw each line as its own element, with no pre around them. */
+const EDITOR = '.cm-content, .CodeMirror-code'
+const EDITOR_LINE = '.cm-line, .CodeMirror-line'
+
 function textOf(el: Element): string {
+  if (el.matches(EDITOR)) return Array.from(el.querySelectorAll(EDITOR_LINE), (l) => (l.textContent ?? '').replace(/\u00a0/g, ' ')).join('\n').replace(/\s+$/, '')
   const copy = el.cloneNode(true) as Element
   copy
     .querySelectorAll('[class*="line-number"], [class*="linenumber"], [class*="lineno"], [class*="gutter"], [data-line-number], .token-line-number, button')
@@ -116,6 +121,7 @@ export const cleanInstall = (cmd: string) => cmd.trim().replace(/^\$\s*/, '').sp
 export function findBlocks(): Block[] {
   const found = new Set<Element>()
   for (const pre of Array.from(document.querySelectorAll('pre'))) found.add(pre)
+  for (const ed of Array.from(document.querySelectorAll(EDITOR))) if (!ed.closest('pre')) found.add(ed)
   // Some sites render code in a div with a code element and no pre.
   for (const code of Array.from(document.querySelectorAll('code'))) {
     if (!code.closest('pre') && (code.textContent ?? '').includes('\n')) found.add(code)

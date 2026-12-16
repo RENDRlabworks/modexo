@@ -40,9 +40,12 @@ const listOf = (tab: Element) => tab.closest('[role="tablist"]') ?? tab.parentEl
 
 /**
  * Opens the Code tab next to the demo (or the page's first one) when its code isn't on the page
- * yet. Resolves to a function that switches back, or null when nothing was opened.
+ * yet. Resolves to its panel and a function that switches back, or null when nothing was opened.
  */
-export async function openCodeTab(near: Element | null, countCode: () => number): Promise<(() => Promise<void>) | null> {
+export async function openCodeTab(
+  near: Element | null,
+  countCode: () => number,
+): Promise<{ panel: Element | null; back: () => Promise<void> } | null> {
   const tabs = Array.from(document.querySelectorAll<HTMLElement>('[role="tab"]')).filter((t) => isCodeTab(t) && shown(t))
   if (!tabs.length) return null
   // The Code tab in the nearest box around the demo, else the first on the page.
@@ -68,9 +71,12 @@ export async function openCodeTab(near: Element | null, countCode: () => number)
     } else still = 0
     last = n
   }
-  return async () => {
-    if (!back) return
-    activate(back)
-    await new Promise((r) => setTimeout(r, 150))
+  return {
+    panel: panelOf(tab),
+    back: async () => {
+      if (!back) return
+      activate(back)
+      await new Promise((r) => setTimeout(r, 150))
+    },
   }
 }

@@ -128,6 +128,9 @@ export type ToBackground =
   | { type: 'clip-stop'; cancel?: boolean }
   | { type: 'fetch-video'; url: string }
   | { type: 'fetch-json'; url: string }
+  /** Catches what the page's own Copy buttons copy, in the sender's tab, until copy-read. */
+  | { type: 'copy-watch' }
+  | { type: 'copy-read' }
   | { type: 'open-app'; review?: string; inbox?: boolean }
   | { type: 'inbox-list' }
   | { type: 'inbox-get'; id: string }
