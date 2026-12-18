@@ -10,9 +10,13 @@ import { normalizeUrl, readImage } from './media'
  * add form would have saved untouched: the capture's parts, with the rules filling the rest.
  *
  * Saving the same component again updates the entry already there (new picture, new code)
- * instead of adding a second copy. A retake swaps the picture on the entry it was taken for.
+ * instead of adding a second copy. When that replaces its code, `replaced` holds the entry as it
+ * was, so the change can be undone. A retake swaps the picture on the entry it was taken for.
  */
-export async function entryFromCapture(c: Capture, entries: Entry[]): Promise<{ entry: Entry; updated: boolean } | null> {
+export async function entryFromCapture(
+  c: Capture,
+  entries: Entry[],
+): Promise<{ entry: Entry; updated: boolean; replaced?: Entry } | null> {
   if (!c.image) throw new Error('The capture has no picture.')
   const picture = await readImage(c.image)
   const now = Date.now()
@@ -49,6 +53,7 @@ export async function entryFromCapture(c: Capture, entries: Entry[]): Promise<{ 
         updatedAt: now,
       },
       updated: true,
+      replaced: files.length && !sameFiles(files, same.files) ? same : undefined,
     }
   }
 
@@ -87,4 +92,10 @@ export async function entryFromCapture(c: Capture, entries: Entry[]): Promise<{ 
     },
     updated: false,
   }
+}
+
+/** Whether two sets of files hold the same code, whatever their order and trailing space. */
+function sameFiles(a: { content: string }[], b: { content: string }[]) {
+  const key = (fs: { content: string }[]) => JSON.stringify(fs.map((f) => f.content.trim()).sort())
+  return key(a) === key(b)
 }

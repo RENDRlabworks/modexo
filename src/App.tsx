@@ -229,11 +229,16 @@ export default function App() {
   const [folderStatus, setFolderStatus] = useState<FolderStatus>(folder.status)
   useEffect(() => folder.subscribe(setFolderStatus), [folder])
 
-  const toast = useCallback((text: string, tone?: 'error') => {
-    const id = Date.now() + Math.random()
-    setToasts((t) => [...t.slice(-2), { id, text, tone }])
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), tone === 'error' ? 5000 : 2600)
-  }, [])
+  const dismissToast = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), [])
+  const toast = useCallback(
+    (text: string, tone?: 'error', action?: ToastMsg['action']) => {
+      const id = Date.now() + Math.random()
+      // A toast with an action stays until it is used or dismissed, and newer toasts don't push it out.
+      setToasts((t) => [...t.filter((x) => x.action), ...t.filter((x) => !x.action).slice(-2), { id, text, tone, action }].sort((a, b) => a.id - b.id))
+      if (!action) setTimeout(() => dismissToast(id), tone === 'error' ? 5000 : 2600)
+    },
+    [dismissToast],
+  )
 
   useEffect(() => {
     Promise.all([db.getAll(), db.getProjects()])
@@ -590,7 +595,7 @@ export default function App() {
 
   const saveEntry = useCallback(
     /** `quiet` saves come from the extension on their own: they get the toast given and never join the open project. */
-    async (input: Entry, intoId?: string, quiet?: { toast: (into?: Project) => string }) => {
+    async (input: Entry, intoId?: string, quiet?: { toast: (into?: Project) => string; action?: ToastMsg['action'] }) => {
       // Keep upload paths for media that did not change, so sync does not upload it again.
       const prev = (state.current.entries ?? []).find((e) => e.id === input.id)
       const entry: Entry = {
@@ -630,10 +635,25 @@ export default function App() {
             : added
               ? 'Added to library'
               : 'Changes saved',
+        undefined,
+        quiet?.action,
       )
       requestSync()
     },
     [passes, toast, sync, project, addToProject],
+  )
+
+  /** Puts back an entry as it was before a save from the extension replaced its code. */
+  const undoReplace = useCallback(
+    async (saved: Entry, before: Entry) => {
+      const cur = (state.current.entries ?? []).find((e) => e.id === saved.id)
+      if (!cur || cur.updatedAt !== saved.updatedAt) {
+        toast(`${saved.name} was edited after the update, so Undo was skipped to keep those edits.`, 'error')
+        return
+      }
+      await saveEntry({ ...before, updatedAt: Date.now() }, undefined, { toast: () => `Put ${before.name} back as it was` })
+    },
+    [saveEntry, toast],
   )
 
   // One-click saves from the extension join the library as soon as Modexo sees them, with no review.
@@ -651,18 +671,21 @@ export default function App() {
           const c = await ext.getCapture(s.id)
           const made = await entryFromCapture(c, state.current.entries ?? [])
           if (made) {
-            const { entry, updated } = made
+            const { entry, updated, replaced } = made
+            const what = replaced ? `Replaced the code on ${entry.name}` : `Updated ${entry.name}`
             await saveEntry(entry, c.retakeOf ? undefined : c.project?.id, {
               toast: (into) =>
                 c.retakeOf
                   ? `New thumbnail for ${entry.name}`
                   : updated
                     ? into
-                      ? `Updated ${entry.name} and added it to ${into.name}`
-                      : `Updated ${entry.name}`
+                      ? `${what} and added it to ${into.name}`
+                      : what
                     : into
                       ? `Added ${entry.name} to your library and ${into.name}`
                       : `Added ${entry.name} to your library`,
+              // Saving a page again replaces code that may have been edited here, so it can be undone.
+              action: replaced && { label: 'Undo', run: () => undoReplace(entry, replaced) },
             })
           }
           await ext.removeCapture(s.id)
@@ -672,7 +695,7 @@ export default function App() {
       }
       refreshInbox()
     })()
-  }, [inbox, entriesReady, saveEntry, toast, refreshInbox])
+  }, [inbox, entriesReady, saveEntry, toast, refreshInbox, undoReplace])
 
   /** Runs the rules over the whole library and fills fields that are still empty. */
   const fillMissing = useCallback(async () => {
@@ -1598,7 +1621,7 @@ export default function App() {
         />
       )}
 
-      <Toasts items={toasts} />
+      <Toasts items={toasts} onDismiss={dismissToast} />
     </div>
   )
 }
