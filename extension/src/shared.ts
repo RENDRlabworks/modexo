@@ -90,6 +90,28 @@ export async function getAppUrl(): Promise<string> {
   return typeof appUrl === 'string' && appUrl ? appUrl.replace(/\/+$/, '') : DEFAULT_APP
 }
 
+const LINK = 'bridge-custom'
+
+/** The site the app is on. Match patterns can't hold a port; the host covers every port. */
+export function siteOf(appUrl: string) {
+  const { protocol, hostname } = new URL(appUrl)
+  return `${protocol}//${hostname}/*`
+}
+
+/** Whether the manifest already runs the bridge on a site. */
+export const isBuiltIn = (site: string) =>
+  (chrome.runtime.getManifest().content_scripts ?? []).some((c) => c.matches?.includes(site))
+
+/** Runs the bridge where the app lives. An address of one's own needs access to that site first. */
+export async function linkApp(appUrl: string) {
+  const site = siteOf(appUrl)
+  await chrome.scripting.unregisterContentScripts({ ids: [LINK] }).catch(() => {})
+  if (isBuiltIn(site)) return
+  await chrome.scripting.registerContentScripts([
+    { id: LINK, matches: [site], js: ['bridge.js'], runAt: 'document_start', persistAcrossSessions: true },
+  ])
+}
+
 /** What a save can go in. The Modexo app shares its lists each time it is open with the extension installed. */
 export interface Places {
   /** Most used first. */
