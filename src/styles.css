@@ -596,6 +596,8 @@ input[type='search']::-webkit-search-decoration {
   flex: none;
   display: grid;
   place-items: center;
+  /* covers are a little larger than the box, and stay centered on it */
+  place-content: center;
   width: 16px;
   height: 16px;
   color: var(--icon);
