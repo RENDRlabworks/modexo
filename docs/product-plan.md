@@ -68,12 +68,13 @@ Modexo had grown live previews, a Customize tab, code collected from each site, 
 ## Projects
 
 - Named **Projects** in the UI, not folders, so "folder" stays free for the storage setting.
-- A category says what a component is, a project says what it is used for. A component can be in many projects. Projects are flat too.
+- They stay next to categories. A category says what a component is, a project says where it is used.
+- A component has one category but can be in many projects. Projects are flat too.
 - Deleting a project never deletes components. Deleting a component removes it from its projects.
 - A project has a name, an optional link and notes. Each component gets an optional note within each project ("used on the pricing page").
 - **v1:** save straight into a project from the extension (remembering the last one used), copy a whole project for AI in one bundle, export a project as a `.modexo` file.
 - **v1.1:** MCP scoped to a project.
-- **Open:** whether projects stay next to categories or fold into them.
+- **Why not fold them into categories:** one category can't say both what something is and where it is used, and the notes in each project would be lost.
 
 ## Licensing and paid code
 
