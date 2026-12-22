@@ -21,6 +21,8 @@ async function ask<T>(msg: ToBackground): Promise<T> {
   return r.data as T
 }
 
+const toBlob = (v: unknown) => (typeof v === 'string' && v ? dataUrlToBlob(v) : null)
+
 window.addEventListener('message', async (ev) => {
   if (ev.source !== window || ev.origin !== location.origin) return
   const d = ev.data
@@ -34,13 +36,10 @@ window.addEventListener('message', async (ev) => {
     if (d.type === 'list') reply(true, await ask({ type: 'inbox-list' }))
     else if (d.type === 'get') {
       const c = await ask<Record<string, unknown>>({ type: 'inbox-get', id: String(d.captureId) })
-      reply(true, {
-        ...c,
-        image: typeof c.image === 'string' && c.image ? dataUrlToBlob(c.image) : null,
-        clip: typeof c.clip === 'string' && c.clip ? dataUrlToBlob(c.clip) : null,
-      })
+      reply(true, { ...c, image: toBlob(c.image), clip: toBlob(c.clip) })
     } else if (d.type === 'remove') reply(true, await ask({ type: 'inbox-remove', id: String(d.captureId) }))
-    else if (d.type === 'projects') reply(true, await ask({ type: 'projects', projects: Array.isArray(d.projects) ? d.projects : [] }))
+    // What a save can go in: the app's categories and projects.
+    else if (d.type === 'projects') reply(true, await ask({ type: 'share', categories: d.categories, projects: d.projects }))
     else reply(false, undefined, 'Unknown request.')
   } catch (err) {
     reply(false, undefined, (err as Error).message)
@@ -51,8 +50,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.inboxRev) post({ type: 'changed' })
 })
 
-chrome.runtime.onMessage.addListener((msg: ToTab) => {
-  if (msg?.type === 'review') post({ type: 'review', id: msg.id })
-  else if (msg?.type === 'inbox') post({ type: 'inbox' })
+chrome.runtime.onMessage.addListener((msg: ToTab, _sender, sendResponse) => {
+  if (msg?.type === 'ping') sendResponse(true)
   return false
 })

@@ -1,0 +1,107 @@
+/* The extension's own pages: settings, and the note for pages it can't work on. */
+:root {
+  color-scheme: dark;
+}
+body {
+  margin: 0;
+  background: #09090b;
+  color: #f4f4f5;
+  font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+main {
+  max-width: 560px;
+  margin: 48px auto;
+  padding: 0 24px;
+}
+h1 {
+  margin: 0 0 24px;
+  font-size: 22px;
+}
+h2 {
+  margin: 32px 0 6px;
+  font-size: 15px;
+}
+label {
+  display: block;
+  font-weight: 600;
+}
+.hint {
+  margin: 2px 0 10px;
+  color: #a1a1aa;
+  font-size: 13px;
+}
+.row {
+  display: flex;
+  gap: 8px;
+}
+input[type='url'] {
+  flex: 1;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid #26262c;
+  border-radius: 8px;
+  background: #141418;
+  color: inherit;
+  font: inherit;
+}
+input[type='url']:focus {
+  outline: none;
+  border-color: rgba(200, 245, 60, 0.4);
+  box-shadow: 0 0 0 3px rgba(200, 245, 60, 0.1);
+}
+button {
+  height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: #c8f53c;
+  color: #0a0f00;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+button:hover {
+  background: #d6ff5c;
+}
+button:focus-visible {
+  outline: 2px solid #c8f53c;
+  outline-offset: 2px;
+}
+#status {
+  min-height: 20px;
+  margin: 6px 0 0;
+  color: #a1a1aa;
+  font-size: 13px;
+}
+#status.error {
+  color: #f87171;
+}
+ul {
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+}
+li {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 7px 0;
+  border-bottom: 1px solid #1c1c21;
+}
+kbd,
+code {
+  color: #a1a1aa;
+  font: 12px/1.75 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.note {
+  width: 268px;
+  margin: 0;
+  padding: 16px;
+}
+.note h1 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+.note .hint {
+  margin-bottom: 14px;
+}

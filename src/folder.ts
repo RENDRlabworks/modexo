@@ -1,6 +1,7 @@
 import type { Entry, Project } from './types'
 import * as db from './db'
-import { normalizeEntryMeta, normalizeProject } from './model'
+import { categoryFromStored } from './categories'
+import { entryRecord, normalizeEntryMeta, normalizeProject } from './model'
 import { entryFiles, extOf, slugify } from './bundle'
 
 /**
@@ -12,7 +13,7 @@ import { entryFiles, extOf, slugify } from './bundle'
  *   README.md
  *   components/<name>-<id8>/             one per component, the same folder Download for AI makes,
  *     entry.json                         plus entry.json (what Modexo reads back) and the grid thumbnail
- *     README.md, screenshot.png, thumb.webp, clip.webm, files/..., reference/...
+ *     README.md, screenshot.png, thumb.webp, clip.webm, files/...
  *   projects/<name>-<id8>.json
  *   deleted/<id>.json                    deletes, so other computers remove them too
  *
@@ -52,7 +53,7 @@ const LAST_KEY = 'modexo:folderLastSync'
 const ROOT_README = `# Modexo library
 
 This folder holds a Modexo library. Each component has its own folder in \`components/\` with a README, its
-screenshot and its code, so AI coding tools can read it. Projects are in \`projects/\`.
+picture and its code, so AI coding tools can read it. Projects are in \`projects/\`.
 
 Make changes in Modexo rather than here. Modexo reads \`entry.json\` in each component folder and rewrites the
 other files from it.
@@ -179,25 +180,7 @@ function entryJson(e: Entry, files: { image: string; thumb: string; clip?: strin
   return {
     format: 'modexo-entry',
     version: 1,
-    id: e.id,
-    createdAt: e.createdAt,
-    updatedAt: e.updatedAt,
-    name: e.name,
-    sourceUrl: e.sourceUrl,
-    type: e.type,
-    tech: e.tech,
-    tags: e.tags,
-    license: e.license,
-    dependencies: e.dependencies,
-    installCommand: e.installCommand,
-    prompts: e.prompts,
-    files: e.files,
-    reference: e.reference,
-    imageW: e.imageW,
-    imageH: e.imageH,
-    clipW: e.clipW,
-    clipH: e.clipH,
-    clipDuration: e.clipDuration,
+    ...entryRecord(e),
     media: {
       image: mediaInfo(files.image, e.image),
       thumb: mediaInfo(files.thumb, e.thumb),
@@ -219,6 +202,7 @@ interface Indexed {
   /** Folder or file name. */
   name: string
   kind: string
+  category: string
   lm: number
   size: number
 }
@@ -295,6 +279,7 @@ export function createFolderSync({ getEntries, apply, getProjects, applyProjects
           updatedAt: Number(raw.updatedAt) || 0,
           name: h.name,
           kind: typeof raw.kind === 'string' ? raw.kind : 'entry',
+          category: typeof raw.type === 'string' ? categoryFromStored(raw.type) : '',
           lm: file.lastModified,
           size: file.size,
         }
@@ -405,6 +390,7 @@ export function createFolderSync({ getEntries, apply, getProjects, applyProjects
       const pushes: Entry[] = []
       const removeLocal: { id: string; updatedAt: number }[] = []
       const removeRemote: { id: string; all: Indexed[]; updatedAt: number; mark: boolean }[] = []
+      const dropped: Entry[] = []
 
       for (const e of local) {
         const r = remote.get(e.id)
@@ -415,6 +401,8 @@ export function createFolderSync({ getEntries, apply, getProjects, applyProjects
           if (r) removeRemote.push({ id: e.id, all: r.all, updatedAt: d.updatedAt, mark: false })
         } else if (!r || at < e.updatedAt) pushes.push(e)
         else if (at > e.updatedAt) pulls.push(r)
+        // Versions before 2026-12-22 dropped a category they didn't know without changing the date.
+        else if (!e.category && r.best.category) dropped.push({ ...e, category: r.best.category })
       }
       for (const t of tombList) {
         const r = remote.get(t.id)
@@ -430,6 +418,7 @@ export function createFolderSync({ getEntries, apply, getProjects, applyProjects
       }
 
       set({ total: pulls.length + pushes.length + removeRemote.length })
+      if (dropped.length) await apply(dropped, [])
       if (removeLocal.length) {
         await apply(
           [],

@@ -11,7 +11,7 @@ function loadImg(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image()
     img.onload = () => resolve(img)
-    img.onerror = () => reject(new Error('This file could not be read as an image.'))
+    img.onerror = () => reject(new Error('This picture could not be read.'))
     img.src = url
   })
 }
@@ -20,17 +20,17 @@ function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality?: number)
   return new Promise((resolve) => canvas.toBlob(resolve, type, quality))
 }
 
-/** Reads a screenshot and builds a downscaled, uncropped thumbnail for the grid. */
+/** Reads a picture and builds a downscaled, uncropped thumbnail for the grid. */
 export async function readImage(file: Blob): Promise<ImageInfo> {
   if (file.type && !file.type.startsWith('image/')) {
-    throw new Error('Screenshots must be an image file.')
+    throw new Error('That file is not a picture.')
   }
   const url = URL.createObjectURL(file)
   try {
     const img = await loadImg(url)
     const w = img.naturalWidth
     const h = img.naturalHeight
-    if (!w || !h) throw new Error('This image has no size.')
+    if (!w || !h) throw new Error('This picture has no size.')
     // Uncropped thumbnails for the grid. Cards crop to a fixed 4:3, so the short side has to be big
     // enough for a large card on a 2x screen: 960 wide or 720 tall, whichever needs more pixels.
     // Height and width are capped because the crop never shows much past the card's own shape.
@@ -85,6 +85,8 @@ export function readClip(file: Blob): Promise<ClipInfo> {
     const check = () => {
       const d = video.duration
       if (!Number.isFinite(d) || d <= 0) return false
+      // Read now: letting go of the file resets them.
+      const { videoWidth: clipW, videoHeight: clipH } = video
       done(() => {
         if (d > MAX_CLIP_SECONDS + 0.05) {
           reject(
@@ -93,7 +95,7 @@ export function readClip(file: Blob): Promise<ClipInfo> {
             ),
           )
         } else {
-          resolve({ clip: file, clipW: video.videoWidth, clipH: video.videoHeight, clipDuration: d })
+          resolve({ clip: file, clipW, clipH, clipDuration: d })
         }
       })
       return true
@@ -111,7 +113,7 @@ export function readClip(file: Blob): Promise<ClipInfo> {
   })
 }
 
-/** A still from early in a clip, as a PNG, for clips saved without a screenshot. */
+/** A still from a clip, as a PNG. The middle, since many clips start on an empty frame. */
 export function posterFrom(clip: Blob): Promise<Blob> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(clip)
@@ -132,7 +134,7 @@ export function posterFrom(clip: Blob): Promise<Blob> {
         URL.revokeObjectURL(url)
         c.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not read a frame from this clip.'))), 'image/png')
       }
-      video.currentTime = 0.05
+      video.currentTime = Number.isFinite(video.duration) ? video.duration / 2 : 0.05
     }
     video.src = url
   })
@@ -150,13 +152,65 @@ export function blobUrl(blob: Blob): string {
   return u
 }
 
-/** Screenshots taller than this (height over width) scroll inside the detail view instead of shrinking. */
-export const MAX_CARD_RATIO = 2.2
+/** Pictures taller than this (height over width) scroll inside the detail view instead of shrinking. */
+export const MAX_RATIO = 2.2
 
-/** Every grid card shows its screenshot at this one shape (height over width, 4:3), cropped to fill. */
+/** The one shape every card has (height over width, 4:3). Pictures near it are cropped to fill. */
 export const CARD_RATIO = 3 / 4
 
-/** Screenshots taller than the card crop from the top so the start of the component stays visible. */
+/** The most of a picture that a card crops away. Past this it shows the picture whole. */
+const MAX_CROP = 0.2
+/** Pictures narrower than this would only turn to mush if they were blown up to fill a card. */
+const SMALL = 240
+
+/** Whether a card shows this picture whole, with room around it, so a navigation bar doesn't lose its ends. */
+export function showsWhole(w: number, h: number) {
+  const ratio = h / w
+  const kept = Math.min(ratio / CARD_RATIO, CARD_RATIO / ratio)
+  return w < SMALL || (kept < 1 - MAX_CROP && ratio < MAX_RATIO)
+}
+
+const backdrops = new WeakMap<Blob, string>()
+
+/** The most common color among some pixels. Near colors count as one, and the first of them stands for the rest. */
+function commonColor(data: Uint8ClampedArray, pixels: number[]) {
+  const seen = new Map<number, { color: string; count: number }>()
+  for (const i of pixels) {
+    const [r, g, b, a] = data.subarray(i * 4, i * 4 + 4)
+    const key = a < 128 ? -1 : ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3)
+    const same = seen.get(key)
+    if (same) same.count++
+    else seen.set(key, { color: key < 0 ? 'transparent' : `rgb(${r} ${g} ${b})`, count: 1 })
+  }
+  return [...seen.values()].reduce((a, b) => (b.count > a.count ? b : a)).color
+}
+
+/**
+ * What a card puts around a picture it shows whole: the colors along the picture's own edges, so it looks like more
+ * of the same page. Empty until it has been read from the loaded picture once.
+ */
+export function backdrop(thumb: Blob, img?: HTMLImageElement): string {
+  const known = backdrops.get(thumb)
+  if (known !== undefined || !img) return known ?? ''
+  const n = 32
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = n
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+  ctx.imageSmoothingEnabled = false
+  ctx.drawImage(img, 0, 0, n, n)
+  const { data } = ctx.getImageData(0, 0, n, n)
+  const side = (from: number, step: number) => Array.from({ length: n }, (_, i) => from + i * step)
+  const [top, bottom, left, right] = [side(0, 1), side(n * (n - 1), 1), side(0, n), side(n - 1, n)]
+  // A small picture has room on every side, a wide one above and below, a tall one left and right.
+  const wide = img.naturalHeight / img.naturalWidth < CARD_RATIO
+  const around = [...top, ...bottom, ...left, ...right]
+  const [a, b] = img.naturalWidth < SMALL ? [around, around] : wide ? [top, bottom] : [left, right]
+  const css = `linear-gradient(to ${wide ? 'bottom' : 'right'}, ${commonColor(data, a)} 50%, ${commonColor(data, b)} 50%)`
+  backdrops.set(thumb, css)
+  return css
+}
+
+/** Pictures taller than the card crop from the top so the start of the component stays visible. */
 export function thumbPosition(w: number, h: number) {
   return h / w > CARD_RATIO ? '50% 0%' : '50% 50%'
 }
@@ -168,6 +222,9 @@ export function domainOf(url: string): string {
     return url
   }
 }
+
+/** What to call a component on screen: its name, else the site it came from. */
+export const titleOf = (e: { name: string; sourceUrl: string }) => e.name || domainOf(e.sourceUrl) || 'Untitled'
 
 /** Accepts "example.com/foo" as well as full URLs. Returns '' when invalid. */
 export function normalizeUrl(raw: string): string {

@@ -1,6 +1,6 @@
 import type { CaptureSummary, StoredCapture } from './shared'
 
-/** The inbox: captures waiting for the Modexo app, in the extension's own IndexedDB. */
+/** Saves waiting for the Modexo app, in the extension's own IndexedDB. */
 
 const DB = 'modexo-inbox'
 const STORE = 'captures'
@@ -43,12 +43,20 @@ export async function remove(id: string) {
   await tx('readwrite', (s) => s.delete(id))
 }
 
-export const count = () => tx<number>('readonly', (s) => s.count())
+/** A clip nobody named in this long lost its page along the way. It goes to the app as it is, so none is lost. */
+const FORGOTTEN = 10 * 60_000
 
-export async function list(): Promise<CaptureSummary[]> {
+async function waiting() {
   const all = await tx<StoredCapture[]>('readonly', (s) => s.getAll())
-  return all
-    .sort((a, b) => b.createdAt - a.createdAt)
+  return all.filter((c) => !c.draft || Date.now() - c.createdAt > FORGOTTEN)
+}
+
+export const count = async () => (await waiting()).length
+
+/** Oldest first, so the app adds them in the order they were saved. */
+export async function list(): Promise<CaptureSummary[]> {
+  return (await waiting())
+    .sort((a, b) => a.createdAt - b.createdAt)
     .map((c) => ({
       id: c.id,
       createdAt: c.createdAt,
@@ -56,11 +64,8 @@ export async function list(): Promise<CaptureSummary[]> {
       url: c.url,
       title: c.title,
       name: c.name,
-      thumb: c.thumb,
       files: c.files.length,
       hasClip: !!c.clip,
       project: c.project ?? null,
-      auto: !!c.auto,
-      retakeOf: c.retakeOf ?? '',
     }))
 }

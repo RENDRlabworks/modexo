@@ -1,7 +1,7 @@
 {
   "name": "Modexo",
   "short_name": "Modexo",
-  "description": "A library for UI components you find online, with their code and the prompts that recreate them.",
+  "description": "Save the UI components you find online and keep them in categories you name.",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#09090b",

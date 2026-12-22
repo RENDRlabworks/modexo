@@ -6,69 +6,71 @@ export interface CodeFile {
   content: string
 }
 
+/** An element's HTML and the CSS that makes it look the way it does. */
 export interface Reference {
   html: string
   css: string
 }
 
-export type CaptureKind = 'area' | 'element' | 'code' | 'clip' | 'video'
-export type Mode = 'component' | 'area' | 'element' | 'code' | 'clip' | 'video'
-
-/** What a capture holds before it is stored. Media travel as data URLs, since messages can't carry Blobs. */
-export interface CaptureInput {
-  kind: CaptureKind
-  url: string
-  title: string
-  name: string
-  image: string
-  clip: string
-  files: CodeFile[]
-  installCommand: string
-  dependencies: string[]
-  reference: Reference | null
-  /** Saved with one click: the app adds it to the library on its own, with no review. */
-  auto?: boolean
-  /** A new thumbnail for a component already added from the capture with this id. */
-  retakeOf?: string
-}
-
-/** A project in the Modexo app, as the app last shared it. */
 export interface ProjectRef {
   id: string
   name: string
 }
 
-/** A capture as kept in the inbox. */
-export interface StoredCapture extends Omit<CaptureInput, 'image' | 'clip'> {
+/** What the save panel asks for. */
+export interface Details {
+  name: string
+  /** Missing when nobody was asked. The app works one out then. */
+  category?: string
+  notes: string
+  files: CodeFile[]
+  reference: Reference | null
+  project: ProjectRef | null
+}
+
+/** Clicked, dragged around, or recorded. */
+export type CaptureKind = 'element' | 'area' | 'clip'
+
+interface Origin {
+  kind: CaptureKind
+  url: string
+  title: string
+}
+
+/** A save on its way to the background. The picture is a data URL, since messages can't carry Blobs. */
+export interface CaptureInput extends Details, Origin {
+  image: string
+}
+
+/** A save waiting for the app to take it. */
+export interface StoredCapture extends Details, Origin {
   id: string
   createdAt: number
   image: Blob | null
   clip: Blob | null
-  /** Small JPEG data URL for lists. */
-  thumb: string
-  /** The project picked in the toolbar menu when this was captured. Missing on older captures. */
-  project?: ProjectRef | null
+  /** A clip whose save panel is still open. The app doesn't hear about it yet. */
+  draft?: boolean
 }
 
-export interface CaptureSummary {
+/** What the app hears about a save before it takes it. It only needs the id now; versions before 0.3 list the rest. */
+export interface CaptureSummary extends Origin {
   id: string
   createdAt: number
-  kind: CaptureKind
-  url: string
-  title: string
   name: string
-  thumb: string
   files: number
   hasClip: boolean
   project: ProjectRef | null
-  auto: boolean
-  retakeOf: string
 }
 
-/** A region of the page in CSS pixels, relative to the viewport. */
+/** A part of the page in CSS pixels, relative to the viewport. */
 export interface Rect {
   x: number
   y: number
+  w: number
+  h: number
+}
+
+export interface Size {
   w: number
   h: number
 }
@@ -80,82 +82,76 @@ export interface PageMeta {
 }
 
 export const MAX_CLIP_SECONDS = 20
+export const DEFAULT_APP = 'https://modexo.dev'
 
-export interface Settings {
-  /** Where the Modexo app lives, without a trailing slash. */
-  appUrl: string
-  /** Open Modexo to review each capture as soon as it is saved. */
-  reviewNow: boolean
+/** Where the Modexo app lives, without a trailing slash. */
+export async function getAppUrl(): Promise<string> {
+  const { appUrl } = await chrome.storage.local.get('appUrl')
+  return typeof appUrl === 'string' && appUrl ? appUrl.replace(/\/+$/, '') : DEFAULT_APP
 }
 
-export const DEFAULT_SETTINGS: Settings = { appUrl: 'https://modexo.dev', reviewNow: false }
-
-/**
- * Projects come from the Modexo app each time it opens with the extension installed. The toolbar menu's
- * "Save to" choice is remembered until changed, so captures keep going to the last project picked.
- */
-export async function getProjects(): Promise<{ projects: ProjectRef[]; target: string }> {
-  const s = await chrome.storage.local.get(['projects', 'target'])
-  const projects = Array.isArray(s.projects)
-    ? s.projects.filter((p): p is ProjectRef => !!p && typeof p.id === 'string' && typeof p.name === 'string')
-    : []
-  return { projects, target: typeof s.target === 'string' ? s.target : '' }
+/** What a save can go in. The Modexo app shares its lists each time it is open with the extension installed. */
+export interface Places {
+  /** Most used first. */
+  categories: string[]
+  projects: ProjectRef[]
+  /** The id of the project the last save went in, or ''. */
+  lastProject: string
 }
 
-/** The project new captures go to, or null for the library alone. */
-export async function getTarget(): Promise<ProjectRef | null> {
-  const { projects, target } = await getProjects()
-  return projects.find((p) => p.id === target) ?? null
-}
-
-export async function getSettings(): Promise<Settings> {
-  const s = await chrome.storage.local.get(['appUrl', 'reviewNow'])
+export async function getPlaces(): Promise<Places> {
+  const s = await chrome.storage.local.get(['categories', 'projects', 'target'])
+  const projects = projectList(s.projects)
   return {
-    appUrl: typeof s.appUrl === 'string' && s.appUrl ? s.appUrl : DEFAULT_SETTINGS.appUrl,
-    reviewNow: typeof s.reviewNow === 'boolean' ? s.reviewNow : DEFAULT_SETTINGS.reviewNow,
+    categories: categoryList(s.categories),
+    projects,
+    lastProject: projects.some((p) => p.id === s.target) ? String(s.target) : '',
   }
 }
 
+export const categoryList = (v: unknown) =>
+  (Array.isArray(v) ? v : []).filter((c): c is string => typeof c === 'string' && !!c.trim()).slice(0, 500)
+
+export const projectList = (v: unknown): ProjectRef[] =>
+  (Array.isArray(v) ? v : [])
+    .filter((p) => p && typeof p.id === 'string' && p.id && typeof p.name === 'string')
+    .slice(0, 500)
+    .map((p) => ({ id: p.id.slice(0, 80), name: p.name.slice(0, 120) || 'Untitled project' }))
+
 /** Messages sent to the background service worker. */
 export type ToBackground =
-  | { type: 'start'; mode: Mode; tabId: number }
-  /** Screenshot of the visible tab, cropped to rect (CSS pixels) when given. */
-  | { type: 'shot'; rect?: Rect; viewport: { w: number; h: number } }
+  /** A picture of the visible tab, cropped to rect. */
+  | { type: 'shot'; rect: Rect; viewport: Size }
+  /** Answered with whether Modexo is open to take it. */
   | { type: 'save'; capture: CaptureInput }
-  /** Swaps the thumbnail of a one-click capture, in the inbox or, once added, in the library. */
-  | { type: 'retake'; id: string; capture: CaptureInput }
-  | { type: 'clip-start'; rect: Rect; viewport: { w: number; h: number }; meta: PageMeta }
+  | { type: 'clip-start'; rect: Rect; viewport: Size; ratio: number; meta: PageMeta }
   | { type: 'clip-stop'; cancel?: boolean }
-  | { type: 'fetch-video'; url: string }
-  | { type: 'fetch-json'; url: string }
-  /** Catches what the page's own Copy buttons copy, in the sender's tab, until copy-read. */
-  | { type: 'copy-watch' }
-  | { type: 'copy-read' }
-  /** Has the page's code editors write their whole text onto their elements, for reading. */
-  | { type: 'read-editors' }
-  | { type: 'open-app'; review?: string; inbox?: boolean }
+  /** Names a recorded clip and hands it to the app. Answered like a save. */
+  | { type: 'clip-save'; id: string; details: Details }
+  | { type: 'open-app' }
+  /** From the bridge on the app's pages. */
+  | { type: 'share'; categories: unknown; projects: unknown }
   | { type: 'inbox-list' }
   | { type: 'inbox-get'; id: string }
   | { type: 'inbox-remove'; id: string }
-  | { type: 'inbox-count' }
-  /** The app's projects, relayed by the bridge. */
-  | { type: 'projects'; projects: ProjectRef[] }
-  | { type: 'status' }
   /** From the offscreen recorder. */
-  | { type: 'clip-done'; tabId: number; id: string; count: number }
+  | { type: 'clip-done'; tabId: number; id: string; seconds: number }
   | { type: 'clip-failed'; tabId: number; error: string }
 
-/** Messages sent to the capture script in a tab. */
+/** Messages sent to a tab: to the capture script, or to the bridge on the app's pages. */
 export type ToTab =
-  | { type: 'mode'; mode: Mode }
-  | { type: 'clip-saved'; id: string; count: number; project?: string }
+  /** The toolbar button was pressed. */
+  | { type: 'start' }
+  /** Answered with true when the page is there to name the clip. */
+  | { type: 'clip-saved'; id: string; image: string; seconds: number }
   | { type: 'clip-failed'; error: string }
-  | { type: 'review'; id: string }
-  | { type: 'inbox' }
+  /** Answered with true by an open Modexo tab. */
+  | { type: 'ping' }
 
 /** Messages sent to the offscreen recorder. */
 export type ToOffscreen =
-  | { target: 'offscreen'; type: 'record'; streamId: string; tabId: number; rect: Rect; viewport: { w: number; h: number }; meta: PageMeta }
+  /** `ratio` is the screen's pixels per CSS pixel. */
+  | { target: 'offscreen'; type: 'record'; streamId: string; tabId: number; rect: Rect; viewport: Size; ratio: number; meta: PageMeta }
   | { target: 'offscreen'; type: 'stop'; cancel?: boolean }
 
 export interface Reply<T = unknown> {
@@ -164,12 +160,13 @@ export interface Reply<T = unknown> {
   error?: string
 }
 
-export function send<T = unknown>(msg: ToBackground): Promise<T> {
-  return chrome.runtime.sendMessage(msg).then((r: Reply<T> | undefined) => {
-    if (!r) throw new Error('Modexo did not answer. Reload the extension and try again.')
-    if (!r.ok) throw new Error(r.error || 'Something went wrong.')
-    return r.data as T
-  })
+export async function send<T = unknown>(msg: ToBackground): Promise<T> {
+  // An update replaces the extension under pages that are already open.
+  if (!chrome.runtime?.id) throw new Error('Modexo was updated. Reload this page and try again.')
+  const r: Reply<T> | undefined = await chrome.runtime.sendMessage(msg)
+  if (!r) throw new Error('Modexo did not answer. Reload this page and try again.')
+  if (!r.ok) throw new Error(r.error || 'Something went wrong.')
+  return r.data as T
 }
 
 /** Blob to data URL without FileReader, which service workers don't have. */
@@ -189,22 +186,4 @@ export function dataUrlToBlob(url: string): Blob | null {
   const bytes = new Uint8Array(bin.length)
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
   return new Blob([bytes], { type: m[1] })
-}
-
-export const newId = () => crypto.randomUUID()
-
-/** A small JPEG preview for lists, made where createImageBitmap and OffscreenCanvas exist. */
-export async function makeThumb(image: Blob, width = 240): Promise<string> {
-  try {
-    const bmp = await createImageBitmap(image)
-    const scale = Math.min(1, width / bmp.width)
-    const w = Math.max(1, Math.round(bmp.width * scale))
-    const h = Math.max(1, Math.round(Math.min(bmp.height * scale, width * 1.5)))
-    const c = new OffscreenCanvas(w, h)
-    c.getContext('2d')!.drawImage(bmp, 0, 0, bmp.width * scale, bmp.height * scale)
-    bmp.close()
-    return blobToDataUrl(await c.convertToBlob({ type: 'image/jpeg', quality: 0.8 }))
-  } catch {
-    return ''
-  }
 }

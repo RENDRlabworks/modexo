@@ -1,6 +1,6 @@
 import type { Entry, Project, Tombstone } from './types'
 import * as db from './db'
-import { normalizeEntryMeta, normalizeProject } from './model'
+import { entryRecord, normalizeEntryMeta, normalizeProject } from './model'
 
 export type SyncState =
   | 'checking'
@@ -60,6 +60,8 @@ class HttpError extends Error {
 }
 
 const LAST_SYNC_KEY = 'modexo:lastSync'
+/** Set once this device has asked the server for categories an older version of the app dropped. */
+const CATEGORIES_KEY = 'modexo:categoriesRead'
 
 async function api<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
@@ -126,35 +128,15 @@ async function download(path: string, url: string | undefined, type: string): Pr
   return attempt(`/api/media?path=${encodeURIComponent(path)}`)
 }
 
-function toRemote(e: Entry) {
-  return {
-    id: e.id,
-    createdAt: e.createdAt,
-    updatedAt: e.updatedAt,
-    name: e.name,
-    sourceUrl: e.sourceUrl,
-    tags: e.tags,
-    files: e.files,
-    dependencies: e.dependencies,
-    installCommand: e.installCommand,
-    license: e.license,
-    type: e.type,
-    tech: e.tech,
-    reference: e.reference,
-    prompts: e.prompts,
-    imageW: e.imageW,
-    imageH: e.imageH,
-    clipW: e.clipW,
-    clipH: e.clipH,
-    clipDuration: e.clipDuration,
-    imagePath: e.imagePath,
-    thumbPath: e.thumbPath,
-    clipPath: e.clip ? e.clipPath : '',
-    imageType: e.image.type,
-    thumbType: e.thumb.type,
-    clipType: e.clip?.type ?? '',
-  }
-}
+const toRemote = (e: Entry) => ({
+  ...entryRecord(e),
+  imagePath: e.imagePath,
+  thumbPath: e.thumbPath,
+  clipPath: e.clip ? e.clipPath : '',
+  imageType: e.image.type,
+  thumbType: e.thumb.type,
+  clipType: e.clip?.type ?? '',
+})
 
 function toRemoteProject(p: Project) {
   const { syncedAt: _s, ...rest } = p
@@ -163,8 +145,10 @@ function toRemoteProject(p: Project) {
 
 export function createSync({ getEntries, apply, getProjects, applyProjects }: Options) {
   let lastSync = 0
+  let categoriesRead = false
   try {
     lastSync = Number(localStorage.getItem(LAST_SYNC_KEY)) || 0
+    categoriesRead = !!localStorage.getItem(CATEGORIES_KEY)
   } catch {
     /* storage blocked */
   }
@@ -248,6 +232,23 @@ export function createSync({ getEntries, apply, getProjects, applyProjects }: Op
         set({ done: status.done + 1 })
       }
     }
+  }
+
+  /**
+   * Versions before 2026-12-22 knew a fixed list of types and dropped any other from what they pulled, without
+   * changing when the entry was last edited, so no later sync would notice. Asks the server once per device.
+   */
+  async function restoreCategories(remote: Map<string, IndexItem>) {
+    if (categoriesRead) return
+    const bare = (e: Entry) => !e.category && remote.get(e.id)?.updatedAt === e.updatedAt
+    const ids = getEntries().filter(bare).map((e) => e.id)
+    for (let i = 0; i < ids.length; i += 20) {
+      const { entries } = await api<{ entries: RemoteEntry[] }>('POST', '/api/library', { op: 'read', ids: ids.slice(i, i + 20) })
+      const found = new Map(entries.map((r) => [r.id, normalizeEntryMeta(r).category]))
+      const fixed = getEntries().filter((e) => bare(e) && found.get(e.id))
+      if (fixed.length) await apply(fixed.map((e) => ({ ...e, category: found.get(e.id)! })), [])
+    }
+    categoriesRead = true
   }
 
   /** Projects carry no media, so they sync in one small pass after entries. */
@@ -383,11 +384,13 @@ export function createSync({ getEntries, apply, getProjects, applyProjects }: Op
       await pull(toPull, tombIds)
     }
 
+    await restoreCategories(remote)
     await runProjects(projectIndex, allTombs.filter(isProjectTomb))
 
     lastSync = Date.now()
     try {
       localStorage.setItem(LAST_SYNC_KEY, String(lastSync))
+      localStorage.setItem(CATEGORIES_KEY, '1')
     } catch {
       /* storage blocked */
     }

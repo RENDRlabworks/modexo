@@ -1,10 +1,10 @@
 import * as inbox from './inbox-db'
-import { MAX_CLIP_SECONDS, makeThumb, newId, type PageMeta, type Reply, type Rect, type ToBackground, type ToOffscreen } from './shared'
+import { MAX_CLIP_SECONDS, type PageMeta, type Reply, type ToBackground, type ToOffscreen } from './shared'
 
 /**
- * Records part of a tab. The tab's video track goes through a frame processor that crops each
- * frame to the chosen region, and MediaRecorder encodes the cropped track as WebM. The finished
- * clip and a still from its first frame go straight into the inbox.
+ * Records part of a tab. The tab's video track goes through a frame processor that crops each frame to the chosen
+ * part, and MediaRecorder encodes the cropped track as WebM. The finished clip and a still from its first frame wait
+ * in the inbox as a draft until the page has a name for it.
  */
 
 // Insertable streams are in Chrome but not yet in TypeScript's DOM types.
@@ -17,158 +17,183 @@ declare class MediaStreamTrackGenerator extends MediaStreamTrack {
   writable: WritableStream<VideoFrame>
 }
 
-interface Session {
-  tabId: number
-  meta: PageMeta
-  stream: MediaStream
-  recorder: MediaRecorder
-  chunks: Blob[]
-  poster: Blob | null
-  cancelled: boolean
-  timer: number
-  startedAt: number
-}
+/** The recording under way. */
+let session: { stop: (cancel: boolean) => void } | null = null
 
-let session: Session | null = null
-
-const evenFloor = (n: number) => Math.max(2, Math.floor(n / 2) * 2)
 /** Widest clip, in pixels. */
 const MAX_W = 1920
+/** The most pixels to take from a tab, along its longer side. */
+const MAX_TAB = 3840
+/** A page that stands still sends no new frames. The last one is repeated this often, so the clip keeps its length. */
+const HOLD = 200
+/** How long the first frame may take to arrive. */
+const PATIENCE = 5000
 
+const even = (n: number) => Math.max(2, Math.floor(n / 2) * 2)
 const tell = (msg: ToBackground) => chrome.runtime.sendMessage(msg).catch(() => {})
 
-async function record(streamId: string, tabId: number, rect: Rect, viewport: { w: number; h: number }, meta: PageMeta) {
+type Order = Extract<ToOffscreen, { type: 'record' }>
+
+/** Starts recording. Resolves once the first frame is in. */
+async function record({ streamId, tabId, rect, viewport, ratio, meta }: Order) {
+  // The page's own size in screen pixels. Asked for anything else, Chrome scales it and adds bars.
+  const fine = Math.min(ratio, MAX_TAB / Math.max(viewport.w, viewport.h))
+  const w = even(viewport.w * fine)
+  const h = even(viewport.h * fine)
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: false,
     video: {
-      mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: streamId, maxWidth: 3840, maxHeight: 2160, maxFrameRate: 30 },
+      mandatory: {
+        chromeMediaSource: 'tab',
+        chromeMediaSourceId: streamId,
+        minWidth: w,
+        maxWidth: w,
+        minHeight: h,
+        maxHeight: h,
+        maxFrameRate: 30,
+      },
     },
   } as unknown as MediaStreamConstraints)
-  recordStream(stream, tabId, rect, viewport, meta)
-}
+  const reader = new MediaStreamTrackProcessor({ track: stream.getVideoTracks()[0] }).readable.getReader()
+  const cropped = new MediaStreamTrackGenerator({ kind: 'video' })
+  const writer = cropped.writable.getWriter()
 
-function recordStream(stream: MediaStream, tabId: number, rect: Rect, viewport: { w: number; h: number }, meta: PageMeta) {
-  const track = stream.getVideoTracks()[0]
-  const processor = new MediaStreamTrackProcessor({ track })
-  const generator = new MediaStreamTrackGenerator({ kind: 'video' })
-  const writer = generator.writable.getWriter()
-  const reader = processor.readable.getReader()
-
-  const s: Session = {
-    tabId,
-    meta,
-    stream,
-    recorder: null as unknown as MediaRecorder,
-    chunks: [],
-    poster: null,
-    cancelled: false,
-    timer: 0,
-    startedAt: 0,
-  }
-  session = s
-
-  // Crop every frame to the region by drawing it onto a canvas. (A VideoFrame visibleRect crop
-  // would be cheaper, but encoders can turn it into black frames.) Frames arrive in device
-  // pixels; the region is in CSS pixels. Very wide regions are scaled down to MAX_W.
   let canvas: OffscreenCanvas | null = null
   let ctx: OffscreenCanvasRenderingContext2D | null = null
-  const pump = async () => {
-    for (;;) {
-      const { value: frame, done } = await reader.read()
-      if (done || !frame) break
-      if (session !== s) {
+  let poster: Promise<Blob | null> | null = null
+  let over = false
+  /** When the last frame went out, and its time in the clip in microseconds. */
+  let at = 0
+  let time = 0
+
+  const put = async (timestamp: number) => {
+    time = Math.max(Math.round(timestamp), time + 1)
+    at = performance.now()
+    const frame = new VideoFrame(canvas!, { timestamp: time })
+    await writer.write(frame).catch(() => frame.close())
+  }
+  const hold = () => put(time + (performance.now() - at) * 1000)
+
+  // Each frame is cropped by drawing it on a canvas. (A VideoFrame's visibleRect would be cheaper, but encoders can
+  // turn those into black frames.) The chosen part is in CSS pixels, and the page sits in the middle of the frame.
+  const crop = (frame: VideoFrame) => {
+    const { displayWidth: fw, displayHeight: fh } = frame
+    const k = Math.min(fw / viewport.w, fh / viewport.h)
+    const x = Math.min(Math.round((fw - viewport.w * k) / 2 + rect.x * k), fw - 2)
+    const y = Math.min(Math.round((fh - viewport.h * k) / 2 + rect.y * k), fh - 2)
+    const w = Math.max(2, Math.min(Math.round(rect.w * k), fw - x))
+    const h = Math.max(2, Math.min(Math.round(rect.h * k), fh - y))
+    if (!canvas) {
+      const scale = Math.min(1, MAX_W / w)
+      canvas = new OffscreenCanvas(even(w * scale), even(h * scale))
+      ctx = canvas.getContext('2d', { alpha: false })!
+    }
+    ctx!.drawImage(frame, x, y, w, h, 0, 0, canvas.width, canvas.height)
+  }
+
+  const first = new Promise<void>((resolve, reject) => {
+    const late = setTimeout(() => reject(new Error('No picture came from this tab.')), PATIENCE)
+    const pump = async () => {
+      for (;;) {
+        const { value: frame, done } = await reader.read()
+        if (done || !frame) return
+        if (over) return frame.close()
+        const { timestamp } = frame
+        crop(frame)
         frame.close()
-        break
-      }
-      const W = frame.displayWidth
-      const H = frame.displayHeight
-      const sx = W / viewport.w
-      const sy = H / viewport.h
-      const x = Math.min(Math.round(rect.x * sx), W - 2)
-      const y = Math.min(Math.round(rect.y * sy), H - 2)
-      const w = Math.max(2, Math.min(Math.round(rect.w * sx), W - x))
-      const h = Math.max(2, Math.min(Math.round(rect.h * sy), H - y))
-      if (!canvas) {
-        const scale = Math.min(1, MAX_W / w)
-        // Encoders want even sizes.
-        canvas = new OffscreenCanvas(evenFloor(w * scale), evenFloor(h * scale))
-        ctx = canvas.getContext('2d', { alpha: false })!
-      }
-      ctx!.drawImage(frame, x, y, w, h, 0, 0, canvas.width, canvas.height)
-      const out = new VideoFrame(canvas, { timestamp: frame.timestamp })
-      frame.close()
-      if (!s.poster) {
-        s.poster = new Blob() // placeholder so only the first frame makes a poster
-        s.poster = await canvas.convertToBlob({ type: 'image/png' }).catch(() => null)
-      }
-      try {
-        await writer.write(out)
-      } catch {
-        out.close()
-        break
+        await put(timestamp)
+        if (poster) continue
+        clearTimeout(late)
+        poster = still(canvas!)
+        resolve()
       }
     }
-  }
-  pump()
+    pump().catch(reject)
+  })
 
   const types = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']
-  const mimeType = types.find((t) => MediaRecorder.isTypeSupported(t)) ?? ''
-  const recorder = new MediaRecorder(new MediaStream([generator]), { mimeType, videoBitsPerSecond: 8_000_000 })
-  s.recorder = recorder
-  recorder.ondataavailable = (e) => {
-    if (e.data.size) s.chunks.push(e.data)
-  }
-  recorder.onstop = () => finish(s)
+  const recorder = new MediaRecorder(new MediaStream([cropped]), {
+    mimeType: types.find((t) => MediaRecorder.isTypeSupported(t)),
+    videoBitsPerSecond: 8_000_000,
+  })
+  const chunks: Blob[] = []
+  recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data)
   recorder.start(1000)
-  s.startedAt = Date.now()
-  s.timer = self.setTimeout(() => stop(false), MAX_CLIP_SECONDS * 1000)
-}
 
-function stop(cancel: boolean) {
-  const s = session
-  if (!s) return
-  s.cancelled = cancel
-  clearTimeout(s.timer)
-  if (s.recorder.state !== 'inactive') s.recorder.stop()
-  else finish(s)
-}
-
-async function finish(s: Session) {
-  if (session === s) session = null
-  s.stream.getTracks().forEach((t) => t.stop())
-  if (s.cancelled) {
-    tell({ type: 'clip-failed', tabId: s.tabId, error: '' })
-    return
+  const letGo = () => {
+    over = true
+    session = null
+    stream.getTracks().forEach((t) => t.stop())
   }
+  // Stopped before there is anything to keep.
+  let early = false
+  session = { stop: () => (early = true) }
   try {
-    const clip = new Blob(s.chunks, { type: 'video/webm' })
-    if (!clip.size) throw new Error('Nothing was recorded.')
-    const image = s.poster && s.poster.size ? s.poster : null
-    const id = newId()
-    await inbox.put({
-      id,
-      createdAt: Date.now(),
-      kind: 'clip',
-      url: s.meta.url,
-      title: s.meta.title,
-      name: s.meta.name,
-      image,
-      clip,
-      files: [],
-      installCommand: '',
-      dependencies: [],
-      reference: null,
-      thumb: image ? await makeThumb(image) : '',
-    })
-    tell({ type: 'clip-done', tabId: s.tabId, id, count: await inbox.count() })
+    await first
   } catch (err) {
-    tell({ type: 'clip-failed', tabId: s.tabId, error: (err as Error).message })
+    letGo()
+    recorder.stop()
+    throw err
   }
+  const startedAt = Date.now()
+  const holding = setInterval(() => performance.now() - at > HOLD && void hold(), HOLD / 2)
+
+  const stop = async (cancel: boolean) => {
+    if (over) return
+    clearInterval(holding)
+    clearTimeout(limit)
+    const seconds = (Date.now() - startedAt) / 1000
+    // The last thing on screen, up to the moment it was stopped.
+    if (!cancel) await hold()
+    const ended = new Promise((resolve) => (recorder.onstop = resolve))
+    letGo()
+    recorder.stop()
+    await ended
+    if (cancel) return tell({ type: 'clip-failed', tabId, error: '' })
+    try {
+      await keep({ meta, clip: new Blob(chunks, { type: 'video/webm' }), poster: await poster, tabId, seconds })
+    } catch (err) {
+      tell({ type: 'clip-failed', tabId, error: (err as Error).message })
+    }
+  }
+  const limit = setTimeout(() => void stop(false), MAX_CLIP_SECONDS * 1000)
+  session.stop = (cancel) => void stop(cancel)
+  if (early) void stop(true)
 }
 
-declare const __TEST__: boolean
-// Test builds let a test page feed in its own stream, since automation can't start a tab capture.
-if (__TEST__) Object.assign(self, { __modexoTest: { recordStream, stop } })
+/** The frame on a canvas as a picture. From a copy, since Chrome may take a second over it and more frames follow. */
+function still(canvas: OffscreenCanvas): Promise<Blob | null> {
+  const copy = new OffscreenCanvas(canvas.width, canvas.height)
+  copy.getContext('2d', { alpha: false })!.drawImage(canvas, 0, 0)
+  return copy.convertToBlob({ type: 'image/png' }).catch(() => null)
+}
+
+interface Recorded {
+  meta: PageMeta
+  clip: Blob
+  poster: Blob | null
+  tabId: number
+  seconds: number
+}
+
+async function keep({ meta, clip, poster, tabId, seconds }: Recorded) {
+  if (!clip.size) throw new Error('Nothing was recorded. Try again.')
+  const id = crypto.randomUUID()
+  await inbox.put({
+    ...meta,
+    id,
+    createdAt: Date.now(),
+    kind: 'clip',
+    image: poster,
+    clip,
+    notes: '',
+    files: [],
+    reference: null,
+    project: null,
+    draft: true,
+  })
+  await tell({ type: 'clip-done', tabId, id, seconds })
+}
 
 chrome.runtime.onMessage.addListener((msg: ToOffscreen, _sender, sendResponse) => {
   if (msg?.target !== 'offscreen') return false
@@ -177,15 +202,13 @@ chrome.runtime.onMessage.addListener((msg: ToOffscreen, _sender, sendResponse) =
       sendResponse({ ok: false, error: 'A clip is already recording.' } satisfies Reply)
       return false
     }
-    record(msg.streamId, msg.tabId, msg.rect, msg.viewport, msg.meta).then(
+    record(msg).then(
       () => sendResponse({ ok: true } satisfies Reply),
-      (err) => sendResponse({ ok: false, error: `Recording could not start: ${(err as Error).message}` } satisfies Reply),
+      (err: Error) => sendResponse({ ok: false, error: `The recording could not start. ${err.message}` } satisfies Reply),
     )
     return true
   }
-  if (msg.type === 'stop') {
-    stop(!!msg.cancel)
-    sendResponse({ ok: true } satisfies Reply)
-  }
+  session?.stop(!!msg.cancel)
+  sendResponse({ ok: true } satisfies Reply)
   return false
 })

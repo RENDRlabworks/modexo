@@ -47,16 +47,7 @@ export function describeFolder(s: FolderStatus): string {
   }
 }
 
-const SHORT: Partial<Record<SyncStatus['state'], string>> = {
-  syncing: 'Syncing',
-  synced: 'Synced',
-  'signed-out': 'Turn on sync',
-  offline: 'Offline',
-  error: 'Sync failed',
-  unconfigured: 'Sync not set up',
-}
-
-export function SyncButton({ status, onClick, labeled }: { status: SyncStatus; onClick: () => void; labeled?: boolean }) {
+export function SyncButton({ status, onClick }: { status: SyncStatus; onClick: () => void }) {
   if (status.state === 'checking' || status.state === 'unavailable') return null
   const Icon =
     status.state === 'syncing'
@@ -72,13 +63,12 @@ export function SyncButton({ status, onClick, labeled }: { status: SyncStatus; o
   return (
     <button
       type="button"
-      className={`btn ${labeled ? 'btn-invisible sync-btn-labeled' : 'btn-icon'} sync-btn is-${status.state}`}
+      className={`btn btn-icon sync-btn is-${status.state}`}
       onClick={onClick}
       aria-label={label}
       title={label}
     >
       <Icon className={status.state === 'syncing' ? 'spin' : undefined} />
-      {labeled && <span>{SHORT[status.state] ?? ''}</span>}
     </button>
   )
 }

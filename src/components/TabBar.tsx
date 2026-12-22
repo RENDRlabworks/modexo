@@ -1,16 +1,17 @@
 import { FolderIcon, GridIcon, PlusIcon, SearchIcon } from './Icons'
 
-export type Tab = 'library' | 'projects' | 'search'
+export type Tab = 'library' | 'categories' | 'search'
 
 interface Props {
   active: Tab
   onLibrary: () => void
-  onProjects: () => void
+  onCategories: () => void
   onSearch: () => void
   onAdd: () => void
 }
 
-export function TabBar({ active, onLibrary, onProjects, onSearch, onAdd }: Props) {
+/** The phone's way around: the bottom of the screen, in reach of a thumb. */
+export function TabBar({ active, onLibrary, onCategories, onSearch, onAdd }: Props) {
   const item = (tab: Tab, label: string, Icon: typeof GridIcon, onClick: () => void) => (
     <button
       type="button"
@@ -25,7 +26,7 @@ export function TabBar({ active, onLibrary, onProjects, onSearch, onAdd }: Props
   return (
     <nav className="tabbar" aria-label="Sections">
       {item('library', 'Library', GridIcon, onLibrary)}
-      {item('projects', 'Projects', FolderIcon, onProjects)}
+      {item('categories', 'Categories', FolderIcon, onCategories)}
       {item('search', 'Search', SearchIcon, onSearch)}
       <button type="button" className="tab tab-add" onClick={onAdd}>
         <span className="tab-add-icon">

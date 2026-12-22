@@ -1,99 +1,107 @@
-import { MAX_CLIP_SECONDS, send } from '../shared'
-import { selectRegion } from './region'
-import { el, guessName, onEscape, pageMeta, toast, ui, type Rect } from './ui'
+import { MAX_CLIP_SECONDS, send, type PageMeta, type Rect } from '../shared'
+import { view } from './page'
+import { clear, el, onEscape, place, show, takeFocus } from './ui'
 
-let active: { stop: (cancel: boolean) => void; cleanup: () => void } | null = null
-
-/** Stops the recording in this tab, if there is one. */
-export const stopClip = (cancel = false) => active?.stop(cancel)
-
-/**
- * Records a region of the tab. A short countdown gives time to set up a hover or scroll, then
- * the extension records until Stop, Escape, or the time limit. Controls sit outside the region
- * so they don't end up in the clip.
- */
-export async function recordClip(preset?: Rect): Promise<void> {
-  if (active) return
-  const rect = preset ?? (await selectRegion('<b>Drag over the part to record</b>'))
-  if (!rect) return
-  const r = {
-    x: Math.max(0, rect.x),
-    y: Math.max(0, rect.y),
-    w: Math.min(rect.w, window.innerWidth - Math.max(0, rect.x)),
-    h: Math.min(rect.h, window.innerHeight - Math.max(0, rect.y)),
-  }
-  const whole = r.w >= window.innerWidth - 4 && r.h >= window.innerHeight - 4
-  const frame = el('div', { class: 'frame' })
-  Object.assign(frame.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` })
-  const dot = el('span', { class: 'dot rec' })
-  const time = el('span', { textContent: '3' })
-  const stopBtn = el('button', { class: 'btn danger', textContent: 'Stop' })
-  const cancelBtn = el('button', { class: 'btn', textContent: 'Cancel' })
-  const controls = el('div', { class: 'controls' }, dot, time, stopBtn, cancelBtn)
-  // Below the region, or above it, or (for the whole view) out of the way in a corner.
-  const below = r.y + r.h + 56 < window.innerHeight
-  const above = r.y > 56
-  Object.assign(controls.style, below
-    ? { left: `${Math.max(8, r.x)}px`, top: `${r.y + r.h + 12}px` }
-    : above
-      ? { left: `${Math.max(8, r.x)}px`, top: `${r.y - 50}px` }
-      : { right: '16px', bottom: '16px' })
-  const layer = ui()
-  if (!whole) layer.append(frame)
-  layer.append(controls)
-
-  let started = false
-  let ended = false
-  let tick = 0
-  const cleanup = () => {
-    ended = true
-    active = null
-    clearInterval(tick)
-    offEsc()
-    frame.remove()
-    controls.remove()
-  }
-  const stop = (cancel: boolean) => {
-    if (ended) return
-    if (!started) {
-      cleanup()
-      return
-    }
-    stopBtn.disabled = true
-    time.textContent = cancel ? 'Cancelling' : 'Saving'
-    send({ type: 'clip-stop', cancel }).catch(() => {})
-    if (cancel) cleanup()
-  }
-  active = { stop, cleanup }
-  stopBtn.onclick = () => stop(false)
-  cancelBtn.onclick = () => stop(true)
-  const offEsc = onEscape(() => stop(!started))
-
-  // Countdown, then hide the controls if they would sit inside the recording.
-  for (let n = 3; n > 0 && !ended; n--) {
-    time.textContent = whole ? `Recording in ${n}. Esc or the Modexo icon stops it` : `Recording in ${n}`
-    await new Promise((res) => setTimeout(res, 1000))
-  }
-  if (ended) return
-  if (whole) controls.style.visibility = 'hidden'
-  try {
-    await send({ type: 'clip-start', rect: r, viewport: { w: window.innerWidth, h: window.innerHeight }, meta: pageMeta(guessName()) })
-  } catch (err) {
-    cleanup()
-    toast((err as Error).message, { error: true })
-    return
-  }
-  started = true
-  const t0 = Date.now()
-  const show = () => {
-    const s = (Date.now() - t0) / 1000
-    time.textContent = `${s.toFixed(0)}s of ${MAX_CLIP_SECONDS}s`
-  }
-  show()
-  tick = window.setInterval(show, 250)
+export interface Clip {
+  /** Where the recorder left it, in the extension's inbox. */
+  id: string
+  /** A still from its start. */
+  image: string
+  seconds: number
 }
 
-/** Called when the recorder finishes, whoever stopped it: Stop, Escape, the popup or the time limit. */
-export function clipEnded() {
-  active?.cleanup()
+/** Hands the recording in progress its result: the clip, or why there is none. */
+let settle: ((r: Clip | Error) => void) | null = null
+
+/** The recorder is done, whoever stopped it. False when this page didn't start it. */
+export function clipDone(r: Clip | Error) {
+  if (!settle) return false
+  settle(r)
+  return true
+}
+
+/**
+ * Records part of the view. A countdown leaves time to get a hover or a scroll ready, then it records until Stop,
+ * Escape, the toolbar button or the time limit. The controls sit outside the part being recorded, so they don't end
+ * up in it. Resolves to null when it is called off.
+ */
+export function recordClip(rect: Rect, meta: PageMeta): { clip: Promise<Clip | null>; cancel: () => void } {
+  const { w, h } = view()
+  const whole = rect.w >= w - 4 && rect.h >= h - 4
+  const frame = el('div', { class: 'frame', hidden: whole })
+  place(frame, rect)
+  const time = el('span', { class: 'time', role: 'status' })
+  const stopButton = el('button', { class: 'btn sm stop', textContent: 'Stop', hidden: true, onclick: () => stop(false) })
+  const controls = el(
+    'div',
+    { class: 'controls' },
+    el('span', { class: 'dot rec' }),
+    time,
+    stopButton,
+    el('button', { class: 'btn sm bare', textContent: 'Cancel', onclick: () => stop(true) }),
+  )
+  // Under the part being recorded, or above it, or in a corner when it fills the view.
+  const left = `${Math.min(Math.max(8, rect.x), w - 260)}px`
+  if (rect.y + rect.h + 60 < h) Object.assign(controls.style, { left, top: `${rect.y + rect.h + 12}px` })
+  else if (rect.y > 60) Object.assign(controls.style, { left, top: `${rect.y - 54}px` })
+  else Object.assign(controls.style, { right: '16px', bottom: '16px' })
+
+  let started = false
+  let calledOff = false
+  let stopping = false
+  let ticking = 0
+
+  function stop(cancel: boolean) {
+    // Before it runs there is nothing to keep, so stopping calls it off.
+    if (!started) {
+      calledOff = true
+      end?.()
+      return
+    }
+    stopping = true
+    time.textContent = cancel ? 'Cancelling' : 'Saving'
+    stopButton.disabled = true
+    void send({ type: 'clip-stop', cancel }).catch((err: Error) => settle?.(err))
+  }
+  let end: (() => void) | null = null
+
+  const run = async (): Promise<Clip | null> => {
+    show(frame, controls)
+    takeFocus()
+    const offEscape = onEscape(() => stop(!started))
+    try {
+      for (let n = 3; n > 0 && !calledOff; n--) {
+        time.textContent = `Recording in ${n}${whole ? '. Esc stops it' : ''}`
+        await new Promise<void>((resolve) => {
+          end = resolve
+          setTimeout(resolve, 1000)
+        })
+      }
+      if (calledOff) return null
+      time.textContent = 'Starting'
+      if (whole) controls.style.visibility = 'hidden'
+      const done = new Promise<Clip | Error>((resolve) => (settle = resolve))
+      await send({ type: 'clip-start', rect, viewport: { w, h }, ratio: window.devicePixelRatio, meta })
+      started = true
+      if (calledOff) stop(true)
+      stopButton.hidden = calledOff
+      const t0 = Date.now()
+      const tick = () => {
+        if (!stopping) time.textContent = `${Math.floor((Date.now() - t0) / 1000)} of ${MAX_CLIP_SECONDS} s`
+      }
+      tick()
+      ticking = window.setInterval(tick, 250)
+      const result = await done
+      if (!(result instanceof Error)) return result
+      // No message means it was called off.
+      if (result.message) throw result
+      return null
+    } finally {
+      settle = null
+      clearInterval(ticking)
+      offEscape()
+      clear(frame, controls)
+    }
+  }
+  return { clip: run(), cancel: () => stop(true) }
 }

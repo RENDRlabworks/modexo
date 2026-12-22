@@ -1,8 +1,7 @@
-import { DEFAULT_SETTINGS, getSettings } from './shared'
+import { DEFAULT_APP, getAppUrl } from './shared'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const app = $<HTMLInputElement>('app')
-const review = $<HTMLInputElement>('review')
 const status = $('status')
 
 const CUSTOM = 'bridge-custom'
@@ -27,7 +26,7 @@ async function save(raw: string) {
     url = new URL(raw.trim())
     if (!/^https?:$/.test(url.protocol)) throw new Error()
   } catch {
-    say('Enter a full address, like https://modexo.dev', true)
+    say(`Enter a full address, like ${DEFAULT_APP}`, true)
     return
   }
   const appUrl = `${url.origin}${url.pathname.replace(/\/+$/, '')}`
@@ -35,10 +34,10 @@ async function save(raw: string) {
   try {
     await chrome.scripting.unregisterContentScripts({ ids: [CUSTOM] }).catch(() => {})
     if (!builtIn().includes(pattern)) {
-      // Ask for this one site only, so the extension can hand captures to the app there.
+      // Ask for this one site only, so the extension can hand saves to the app there.
       const granted = await chrome.permissions.request({ origins: [pattern] })
       if (!granted) {
-        say('Modexo needs access to that site to hand over captures. Nothing changed.', true)
+        say('Modexo needs access to that site to hand over your saves. Nothing changed.', true)
         return
       }
       await chrome.scripting.registerContentScripts([
@@ -55,22 +54,18 @@ async function save(raw: string) {
 
 $('form').addEventListener('submit', (e) => {
   e.preventDefault()
-  save(app.value)
-})
-review.addEventListener('change', () => chrome.storage.local.set({ reviewNow: review.checked }))
-
-getSettings().then((s) => {
-  app.value = s.appUrl
-  app.placeholder = DEFAULT_SETTINGS.appUrl
-  review.checked = s.reviewNow
+  void save(app.value)
 })
 
-chrome.commands.getAll().then((cmds) => {
-  const list = $('shortcuts')
-  for (const c of cmds) {
-    if (!c.description) continue
-    const li = document.createElement('li')
-    li.textContent = `${c.description}: ${c.shortcut || 'not set'}`
-    list.append(li)
+app.placeholder = DEFAULT_APP
+void getAppUrl().then((url) => (app.value = url))
+
+void chrome.commands.getAll().then((commands) => {
+  for (const c of commands) {
+    const item = document.createElement('li')
+    const keys = document.createElement('kbd')
+    keys.textContent = c.shortcut || 'Not set'
+    item.append(c.description || 'Save a component', keys)
+    $('shortcuts').append(item)
   }
 })
