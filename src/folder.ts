@@ -1,5 +1,6 @@
 import type { Entry, Project } from './types'
 import * as db from './db'
+import { categoryFromStored } from './categories'
 import { entryRecord, normalizeEntryMeta, normalizeProject } from './model'
 import { entryFiles, extOf, slugify } from './bundle'
 
@@ -201,6 +202,7 @@ interface Indexed {
   /** Folder or file name. */
   name: string
   kind: string
+  category: string
   lm: number
   size: number
 }
@@ -277,6 +279,7 @@ export function createFolderSync({ getEntries, apply, getProjects, applyProjects
           updatedAt: Number(raw.updatedAt) || 0,
           name: h.name,
           kind: typeof raw.kind === 'string' ? raw.kind : 'entry',
+          category: typeof raw.type === 'string' ? categoryFromStored(raw.type) : '',
           lm: file.lastModified,
           size: file.size,
         }
@@ -387,6 +390,7 @@ export function createFolderSync({ getEntries, apply, getProjects, applyProjects
       const pushes: Entry[] = []
       const removeLocal: { id: string; updatedAt: number }[] = []
       const removeRemote: { id: string; all: Indexed[]; updatedAt: number; mark: boolean }[] = []
+      const dropped: Entry[] = []
 
       for (const e of local) {
         const r = remote.get(e.id)
@@ -397,6 +401,8 @@ export function createFolderSync({ getEntries, apply, getProjects, applyProjects
           if (r) removeRemote.push({ id: e.id, all: r.all, updatedAt: d.updatedAt, mark: false })
         } else if (!r || at < e.updatedAt) pushes.push(e)
         else if (at > e.updatedAt) pulls.push(r)
+        // Versions before 2026-12-22 dropped a category they didn't know without changing the date.
+        else if (!e.category && r.best.category) dropped.push({ ...e, category: r.best.category })
       }
       for (const t of tombList) {
         const r = remote.get(t.id)
@@ -412,6 +418,7 @@ export function createFolderSync({ getEntries, apply, getProjects, applyProjects
       }
 
       set({ total: pulls.length + pushes.length + removeRemote.length })
+      if (dropped.length) await apply(dropped, [])
       if (removeLocal.length) {
         await apply(
           [],
