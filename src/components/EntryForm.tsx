@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from 'react'
-import type { CodeFile, Entry } from '../types'
+import type { Category, CodeFile, Entry } from '../types'
+import { upFront } from '../categories'
 import { newId } from '../db'
-import { findDuplicate, mergeInto, pageKey, type Draft, type MergeParts } from '../draft'
+import { guessCategory, guessName } from '../guess'
 import { LANGUAGES, langForFile, languageLabel } from '../highlight'
-import { COMPONENT_TYPES, LICENSES, TECH_SUGGESTIONS, type ComponentType, type License } from '../taxonomy'
+import { draftFromFiles, draftFromPaste, type Draft } from '../intake'
 import {
   MAX_CLIP_SECONDS,
   blobUrl,
@@ -16,43 +17,30 @@ import {
   type ClipInfo,
   type ImageInfo,
 } from '../media'
-import { ruleFill } from '../autofill'
-import { aiFill, aiReady, loadAi } from '../ai'
+import { makeTile } from '../tile'
+import { CategoryPicker } from './Picker'
 import { Sheet } from './Sheet'
 import { TagInput } from './TagInput'
-import { AiSetupInline, useAiSettings } from './AiSettings'
-import { FilmIcon, ImageIcon, PlusIcon, SparkleIcon, XIcon } from './Icons'
+import { ImageIcon, PlusIcon, XIcon } from './Icons'
 
 interface Props {
+  /** The component being edited. Missing when adding one. */
   entry?: Entry
-  /** Starting values for a new entry: a pasted screenshot, a link, or a capture from the extension. */
+  /** What a new one starts with: something pasted or dropped, or the category it was added from. */
   draft?: Draft
-  /** Editing only: captured parts being added to this entry. */
-  merge?: MergeParts
-  /** The library, to warn before saving the same page or code twice. */
-  entries: Entry[]
-  /** Opens the existing entry with this form's code, clip and reference added to it. */
-  onAddToExisting?: (id: string, parts: MergeParts) => void
+  categories: Category[]
   allTags: string[]
-  allTech: string[]
   onSave: (entry: Entry) => Promise<void>
   onClose: () => void
 }
 
 const blankFile = (): CodeFile => ({ name: '', lang: '', content: '' })
 
-/** Fields the rules can fill. One stays filled by the rules until someone edits it. */
-type AutoField = 'name' | 'type' | 'tech' | 'deps' | 'license'
-const isEmpty = (v: string | string[]) => (Array.isArray(v) ? v.length === 0 : !v || v === 'unknown')
-const pageKeyMatch = (a: string, b: string) => !!pageKey(a) && pageKey(a) === pageKey(b)
-
-function FilesEditor({ files, onChange }: { files: CodeFile[]; onChange: (f: CodeFile[]) => void }) {
+function FilesEditor({ files, onChange, focus }: { files: CodeFile[]; onChange: (f: CodeFile[]) => void; focus: boolean }) {
   const update = (i: number, patch: Partial<CodeFile>) => onChange(files.map((f, j) => (j === i ? { ...f, ...patch } : f)))
   return (
     <div className="field">
-      <span className="label">
-        Code {files.length > 1 && <span className="hint">{files.length} files</span>}
-      </span>
+      <span className="label">Code</span>
       <div className="file-list">
         {files.map((f, i) => (
           <div key={i} className="file-edit">
@@ -93,6 +81,7 @@ function FilesEditor({ files, onChange }: { files: CodeFile[]; onChange: (f: Cod
             <textarea
               className="input textarea mono"
               rows={6}
+              autoFocus={focus && i === 0}
               spellCheck={false}
               autoCapitalize="off"
               autoCorrect="off"
@@ -104,345 +93,221 @@ function FilesEditor({ files, onChange }: { files: CodeFile[]; onChange: (f: Cod
           </div>
         ))}
       </div>
-      <button type="button" className="btn btn-sm btn-invisible add-prompt" onClick={() => onChange([...files, blankFile()])}>
+      <button type="button" className="btn btn-sm btn-invisible add-file" onClick={() => onChange([...files, blankFile()])}>
         <PlusIcon /> Add file
       </button>
     </div>
   )
 }
 
-export function EntryForm({ entry, draft, merge, entries, onAddToExisting, allTags, allTech, onSave, onClose }: Props) {
+function CategoryField({ categories, value, onChange }: { categories: Category[]; value: string; onChange: (c: string) => void }) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null)
+  const mine = useMemo(() => [...categories].sort((a, b) => b.count - a.count).map((c) => c.name), [categories])
+  const chips = upFront(mine, value)
+  return (
+    <div className="field">
+      <span className="label" id="f-category">
+        Category
+      </span>
+      <div className="cat-chips" role="group" aria-labelledby="f-category">
+        {chips.map((c) => (
+          <button
+            key={c}
+            type="button"
+            className={`chip${c === value ? ' is-active' : ''}`}
+            aria-pressed={c === value}
+            onClick={() => onChange(c === value ? '' : c)}
+          >
+            {c}
+          </button>
+        ))}
+        <button
+          type="button"
+          className="chip chip-more"
+          aria-haspopup="dialog"
+          aria-label="More categories, or a new one"
+          onClick={(e) => setAnchor(e.currentTarget)}
+        >
+          <PlusIcon size={12} /> More
+        </button>
+      </div>
+      {anchor && (
+        <CategoryPicker
+          anchor={anchor}
+          categories={categories}
+          value={value}
+          onPick={onChange}
+          onClose={() => setAnchor(null)}
+        />
+      )}
+    </div>
+  )
+}
+
+const imageOf = (e: Entry): ImageInfo => ({ image: e.image, imageW: e.imageW, imageH: e.imageH, thumb: e.thumb })
+const clipOf = (e: Entry): ClipInfo | null =>
+  e.clip && { clip: e.clip, clipW: e.clipW, clipH: e.clipH, clipDuration: e.clipDuration }
+
+const isField = (el: EventTarget) => /^(INPUT|TEXTAREA|SELECT)$/.test((el as Element).tagName)
+
+export function EntryForm({ entry, draft, categories, allTags, onSave, onClose }: Props) {
   const editing = !!entry
-  // Fields that start from the entry, with any captured parts added on top.
-  const [start] = useState(() => {
-    const base = entry
-      ? (() => {
-          const m = merge ? mergeInto(entry, merge) : entry
-          return { url: entry.sourceUrl, name: entry.name, files: m.files, deps: m.dependencies, install: m.installCommand, ref: m.reference }
-        })()
-      : {
-          url: draft?.url ?? '',
-          name: draft?.name ?? '',
-          files: draft?.files ?? [],
-          deps: draft?.dependencies ?? [],
-          install: draft?.installCommand ?? '',
-          ref: draft?.reference ?? null,
-        }
-    // Rules fill what is still empty. Those fields stay theirs until someone edits them.
-    const r = ruleFill({
-      name: base.name,
-      sourceUrl: base.url,
-      tags: entry?.tags ?? [],
-      files: base.files,
-      dependencies: base.deps,
-      installCommand: base.install,
-      reference: base.ref,
-    })
-    const auto: Partial<Record<AutoField, string>> = {}
-    const pick = <T extends string | string[]>(field: AutoField, have: T, rule: T): T => {
-      if (!isEmpty(have)) return have
-      auto[field] = JSON.stringify(rule)
-      return rule
-    }
-    return {
-      ...base,
-      name: pick('name', base.name, r.name),
-      type: pick<ComponentType | ''>('type', entry?.type ?? '', r.type),
-      tech: pick('tech', entry?.tech ?? [], r.tech),
-      deps: pick('deps', base.deps, r.dependencies),
-      license: pick<License>('license', entry?.license ?? 'unknown', r.license || 'unknown'),
-      auto,
-    }
-  })
-  const auto = useRef(start.auto)
-  const draftClip = entry ? (merge && !entry.clip ? merge.clip : undefined) : draft?.clip
-  const initialImage = draft?.image
-  const [image, setImage] = useState<ImageInfo | null>(
-    entry ? { image: entry.image, imageW: entry.imageW, imageH: entry.imageH, thumb: entry.thumb } : null,
-  )
-  const [imageBusy, setImageBusy] = useState(false)
-  const [imageError, setImageError] = useState('')
-  const [url, setUrl] = useState(start.url)
+  const [image, setImage] = useState<ImageInfo | null>(() => (entry ? imageOf(entry) : null))
+  const [clip, setClip] = useState<ClipInfo | null>(() => (entry ? clipOf(entry) : null))
+  const [busy, setBusy] = useState(false)
+  const [mediaError, setMediaError] = useState('')
+  const [url, setUrl] = useState(entry?.sourceUrl ?? draft?.url ?? '')
   const [urlTouched, setUrlTouched] = useState(false)
-  const [name, setName] = useState(start.name)
+  // Null until typed or picked. Until then they follow what the link and code suggest.
+  const [ownName, setName] = useState<string | null>(entry?.name ?? null)
+  const [ownCategory, setCategory] = useState<string | null>(entry?.category ?? draft?.category ?? null)
+  const [notes, setNotes] = useState(entry?.notes ?? '')
   const [tags, setTags] = useState<string[]>(entry?.tags ?? [])
-  const [files, setFiles] = useState<CodeFile[]>(start.files.length ? start.files : [blankFile()])
-  const [type, setType] = useState<ComponentType | ''>(start.type)
-  const [tech, setTech] = useState<string[]>(start.tech)
-  const [license, setLicense] = useState<License>(start.license)
-  const [dependencies, setDependencies] = useState<string[]>(start.deps)
-  const [installCommand, setInstallCommand] = useState(start.install)
-  const [refHtml, setRefHtml] = useState(start.ref?.html ?? '')
-  const [refCss, setRefCss] = useState(start.ref?.css ?? '')
-  const techSuggestions = useMemo(() => Array.from(new Set([...allTech, ...TECH_SUGGESTIONS])), [allTech])
-  const [prompts, setPrompts] = useState<string[]>(entry?.prompts.length ? entry.prompts : [''])
-  const [clip, setClip] = useState<ClipInfo | null>(
-    entry?.clip
-      ? { clip: entry.clip, clipW: entry.clipW, clipH: entry.clipH, clipDuration: entry.clipDuration }
-      : null,
-  )
-  const [clipBusy, setClipBusy] = useState(false)
-  const [clipError, setClipError] = useState('')
-  const [more, setMore] = useState(
-    editing || start.files.length > 0 || start.deps.length > 0 || !!start.install || !!start.ref || !!draftClip,
-  )
-  const [dupDismissed, setDupDismissed] = useState(false)
+  const [files, setFiles] = useState<CodeFile[]>(() => (entry ?? draft)?.files ?? [])
+  /** The parts that wait behind a button until they are wanted. 'new' ones take the focus as they open. */
+  const [open, setOpen] = useState<Record<'code' | 'notes' | 'tags', boolean | 'new'>>({
+    code: files.length > 0,
+    notes: !!notes,
+    tags: tags.length > 0,
+  })
   const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
   const [closing, setClosing] = useState(false)
-  const imageInput = useRef<HTMLInputElement>(null)
-  const clipInput = useRef<HTMLInputElement>(null)
-  const urlInput = useRef<HTMLInputElement>(null)
-  const clipErrorRef = useRef<HTMLParagraphElement>(null)
+  const picture = useRef<HTMLInputElement>(null)
+  const link = useRef<HTMLInputElement>(null)
 
-  useEffect(() => {
-    if (clipError) clipErrorRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-  }, [clipError])
+  const sourceUrl = normalizeUrl(url)
+  const badUrl = !!url.trim() && !sourceUrl
+  const hasCode = files.some((f) => f.content.trim())
+  const known = useMemo(() => categories.map((c) => c.name), [categories])
+  const name = ownName ?? guessName({ sourceUrl, files })
+  const category = ownCategory ?? guessCategory({ name, sourceUrl, files, tags }, known)
+  const enough = !!image || !!sourceUrl || hasCode
+  const canSave = enough && !badUrl && !busy && !saving
 
-  const normalized = normalizeUrl(url)
-  const urlError = urlTouched && url.trim() && !normalized ? 'Enter a full web address, like dribbble.com/shots/123' : ''
-  const canSave = !!image && !!normalized && !imageBusy && !clipBusy && !saving
+  // Closing asks first when something was changed here. What the form opened with doesn't count.
+  const now = JSON.stringify([url, ownName, ownCategory, notes, tags, files])
+  const [start] = useState(now)
+  const [mediaChanged, setMediaChanged] = useState(false)
+  const dirty = !saving && (now !== start || mediaChanged)
 
-  // Unsaved changes, so closing asks first. A screenshot that arrived with the form (a paste or drop) is the
-  // starting point, not a change.
-  const fields = JSON.stringify([url, name, tags, files, type, tech, license, dependencies, installCommand, refHtml, refCss, prompts])
-  const baseFields = useRef(fields)
-  const baseImage = useRef<Blob | null | undefined>(
-    entry ? entry.image : initialImage || draft?.clip ? undefined : null,
-  )
-  if (baseImage.current === undefined && image) baseImage.current = image.image
-  // A clip that arrived with the form is its starting point too, once it has been read.
-  const baseClip = useRef<Blob | null | undefined>(entry ? entry.clip : draftClip ? undefined : null)
-  if (baseClip.current === undefined && clip) baseClip.current = clip.clip
-  const dirty =
-    !!merge ||
-    fields !== baseFields.current ||
-    (baseImage.current !== undefined && (image?.image ?? null) !== baseImage.current) ||
-    (baseClip.current !== undefined && (clip?.clip ?? null) !== baseClip.current)
-
-  const duplicate = useMemo(
-    () => (editing || dupDismissed ? null : findDuplicate(entries, url, files)),
-    [editing, dupDismissed, entries, url, files],
-  )
-
-  // ---------------------------------------------------------------- auto-fill
-
-  const isAuto = (field: AutoField, v: string | string[]) =>
-    auto.current[field] !== undefined && auto.current[field] === JSON.stringify(v)
-  const autoHint = (field: AutoField, v: string | string[]) =>
-    isAuto(field, v) && !isEmpty(v) ? <span className="hint hint-auto">Auto</span> : null
-
-  // As code, links and names come in, the rules refill the fields nobody has edited yet.
-  useEffect(() => {
-    const r = ruleFill({ name, sourceUrl: url, tags, files, dependencies, installCommand, reference: null })
-    const apply = <T extends string | string[]>(field: AutoField, cur: T, next: T, set: (v: T) => void) => {
-      if (!isAuto(field, cur)) return
-      const j = JSON.stringify(next)
-      if (j === auto.current[field]) return
-      auto.current[field] = j
-      set(next)
-    }
-    apply('name', name, r.name, setName)
-    apply<ComponentType | ''>('type', type, r.type, setType)
-    apply('tech', tech, r.tech, setTech)
-    apply('deps', dependencies, r.dependencies, setDependencies)
-    apply<License>('license', license, r.license || 'unknown', setLicense)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [name, url, tags, files, dependencies, installCommand])
-
-  const ai = useAiSettings()
-  const [aiBusy, setAiBusy] = useState(false)
-  const [aiNote, setAiNote] = useState('')
-  const [aiError, setAiError] = useState('')
-  const [aiSetup, setAiSetup] = useState(false)
-  const aiAbort = useRef<AbortController | null>(null)
-  useEffect(() => () => aiAbort.current?.abort(), [])
-
-  const runAi = async () => {
-    if (!image) return
-    aiAbort.current?.abort()
-    const ctl = new AbortController()
-    aiAbort.current = ctl
-    setAiBusy(true)
-    setAiError('')
-    setAiNote('')
+  /** Reads a picture or clip into the slot. A clip brings a still from it along, for the grid. */
+  const take = async (media: { image?: Blob; clip?: Blob }) => {
+    setMediaError('')
+    setBusy(true)
     try {
-      const res = await aiFill(
-        loadAi(),
-        {
-          image: image.image,
-          name,
-          sourceUrl: normalized || url,
-          tags,
-          tech,
-          files: files.filter((f) => f.content.trim()),
-          dependencies,
-          reference: refHtml.trim() || refCss.trim() ? { html: refHtml, css: refCss } : null,
-        },
-        ctl.signal,
-      )
-      if (ctl.signal.aborted) return
-      const filled: string[] = []
-      if (res.name && (!name.trim() || isAuto('name', name))) {
-        filled.push('name')
-        delete auto.current.name
-        setName(res.name)
-      }
-      if (res.type && (!type || isAuto('type', type))) {
-        filled.push('type')
-        delete auto.current.type
-        setType(res.type)
-      }
-      const newTech = res.tech.filter((t) => !tech.includes(t))
-      if (newTech.length) {
-        filled.push('tech')
-        delete auto.current.tech
-        setTech((cur) => [...cur, ...newTech.filter((t) => !cur.includes(t))])
-      }
-      if (res.prompt && !prompts.some((p) => p.trim() === res.prompt)) {
-        filled.push('a prompt')
-        setMore(true)
-        setPrompts((cur) => {
-          const kept = cur.filter((p) => p.trim())
-          return [...kept, res.prompt]
-        })
-      }
-      setAiNote(
-        filled.length
-          ? `Filled ${filled.length > 1 ? `${filled.slice(0, -1).join(', ')} and ${filled[filled.length - 1]}` : filled[0]}`
-          : 'Nothing new to add',
-      )
+      const nextClip = media.clip ? await readClip(media.clip) : null
+      const nextImage = await readImage(media.image ?? (await posterFrom(media.clip!)))
+      setClip(nextClip)
+      setImage(nextImage)
+      return true
     } catch (err) {
-      if (!ctl.signal.aborted) setAiError((err as Error).message)
+      setMediaError((err as Error).message)
+      return false
     } finally {
-      if (aiAbort.current === ctl) {
-        aiAbort.current = null
-        setAiBusy(false)
-      }
+      setBusy(false)
     }
   }
 
-  const stopAi = () => {
-    aiAbort.current?.abort()
-    aiAbort.current = null
-    setAiBusy(false)
-  }
-
-  const takeImage = async (file: Blob) => {
-    setImageError('')
-    setImageBusy(true)
-    try {
-      setImage(await readImage(file))
-      if (!url.trim()) setTimeout(() => urlInput.current?.focus(), 0)
-    } catch (err) {
-      setImageError((err as Error).message)
-    } finally {
-      setImageBusy(false)
-    }
-  }
-
-  const takeClip = async (file: Blob) => {
-    setClipError('')
-    setClipBusy(true)
-    try {
-      setClip(await readClip(file))
-    } catch (err) {
-      setClipError((err as Error).message)
-    } finally {
-      setClipBusy(false)
-    }
+  const change = async (media: { image?: Blob; clip?: Blob }) => {
+    if (!(await take(media))) return
+    setMediaChanged(true)
+    if (!url.trim()) link.current?.focus()
   }
 
   useEffect(() => {
-    if (initialImage) takeImage(initialImage)
-    if (draftClip) {
-      takeClip(draftClip)
-      // A clip without a screenshot gets its first frame as the screenshot.
-      if (!initialImage && !entry) {
-        setImageBusy(true)
-        posterFrom(draftClip)
-          .then(takeImage)
-          .catch(() => setImageBusy(false))
-      }
-    }
+    if (draft?.image || draft?.clip) void take(draft).then((ok) => ok && !draft.url && link.current?.focus())
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const onPaste = (e: ClipboardEvent) => {
-    const file = Array.from(e.clipboardData.files).find((f) => f.type.startsWith('image/'))
-    if (file) {
-      e.preventDefault()
-      takeImage(file)
+  /** Something pasted or dropped on the form goes to the part it belongs in. */
+  const accept = (d: Draft) => {
+    if (d.image || d.clip) void change(d)
+    if (d.url) setUrl(d.url)
+    if (d.files) {
+      setFiles((cur) => [...cur.filter((f) => f.content.trim()), ...d.files!])
+      setOpen((o) => ({ ...o, code: true }))
     }
   }
 
-  const onDrop = (e: DragEvent) => {
-    const files = Array.from(e.dataTransfer.files)
-    const img = files.find((f) => f.type.startsWith('image/'))
-    const vid = files.find((f) => f.type.startsWith('video/'))
-    if (img || vid) e.preventDefault()
-    if (img) takeImage(img)
-    if (vid) {
-      setMore(true)
-      takeClip(vid)
-    }
+  const onPaste = (e: ClipboardEvent) => {
+    // Text pasted into a field is for that field. A picture never is.
+    if (isField(e.target) && !e.clipboardData.files.length) return
+    const d = draftFromPaste(e.clipboardData)
+    if (!d) return
+    e.preventDefault()
+    accept(d)
+  }
+
+  const onDrop = async (e: DragEvent) => {
+    if (!e.dataTransfer.files.length) return
+    e.preventDefault()
+    const d = await draftFromFiles(Array.from(e.dataTransfer.files))
+    if (d) accept(d)
   }
 
   const save = async () => {
     setUrlTouched(true)
-    if (!canSave || !image) return
+    if (!canSave) return
     setSaving(true)
-    const now = Date.now()
-    const next: Entry = {
-      id: entry?.id ?? newId(),
-      createdAt: entry?.createdAt ?? now,
-      updatedAt: now,
-      name: name.trim(),
-      sourceUrl: normalized,
-      tags,
-      files: files
-        .map((f) => ({ name: f.name.trim(), lang: f.lang, content: f.content.replace(/\s+$/, '') }))
-        .filter((f) => f.content),
-      dependencies,
-      installCommand: installCommand.trim(),
-      license,
-      type,
-      tech,
-      reference: refHtml.trim() || refCss.trim() ? { html: refHtml.replace(/\s+$/, ''), css: refCss.replace(/\s+$/, '') } : null,
-      prompts: prompts.map((p) => p.trim()).filter(Boolean),
-      ...image,
-      clip: clip?.clip ?? null,
-      clipW: clip?.clipW ?? 0,
-      clipH: clip?.clipH ?? 0,
-      clipDuration: clip?.clipDuration ?? 0,
-    }
+    setSaveError('')
     try {
-      await onSave(next)
+      const kept = files
+        .map((f) => ({ name: f.name.trim(), lang: f.lang, content: f.content.replace(/\s+$/, '') }))
+        .filter((f) => f.content)
+      const shown = image ?? (await readImage(await makeTile({ name: name.trim(), sourceUrl, files: kept })))
+      const at = Date.now()
+      await onSave({
+        id: entry?.id ?? newId(),
+        createdAt: entry?.createdAt ?? at,
+        updatedAt: at,
+        name: name.trim(),
+        category,
+        sourceUrl,
+        tags,
+        notes: notes.trim(),
+        files: kept,
+        tech: entry?.tech ?? [],
+        license: entry?.license ?? 'unknown',
+        ...shown,
+        clip: clip?.clip ?? null,
+        clipW: clip?.clipW ?? 0,
+        clipH: clip?.clipH ?? 0,
+        clipDuration: clip?.clipDuration ?? 0,
+      })
       setClosing(true)
     } catch (err) {
       setSaving(false)
-      setImageError(`Could not save: ${(err as Error).message}`)
+      setSaveError(`Could not save. ${(err as Error).message}`)
     }
   }
 
-  const previewUrl = useMemo(() => (image ? blobUrl(image.thumb) : ''), [image])
+  const reveal = (part: 'code' | 'notes' | 'tags', label: string) =>
+    !open[part] && (
+      <button
+        type="button"
+        className="chip chip-add"
+        onClick={() => {
+          if (part === 'code' && !files.length) setFiles([blankFile()])
+          setOpen((o) => ({ ...o, [part]: 'new' }))
+        }}
+      >
+        <PlusIcon size={12} /> {label}
+      </button>
+    )
 
   return (
     <Sheet
-      title={merge ? 'Add to existing' : editing ? 'Edit entry' : 'Add component'}
+      title={editing ? 'Edit component' : 'Add component'}
       onClose={onClose}
       closing={closing}
-      dirty={dirty && !saving}
+      dirty={dirty}
       footer={
         <>
-          <span className="foot-hint">
-            {!image ? 'Screenshot and source link required' : !normalized ? 'Add the source link to save' : ''}
+          <span className={`foot-hint${saveError ? ' is-error' : ''}`} role={saveError ? 'alert' : undefined}>
+            {saveError || (enough || busy ? '' : 'Add a picture, a link or some code')}
           </span>
-          <button
-            type="button"
-            className={editing ? 'btn btn-primary' : 'btn btn-accent'}
-            disabled={!canSave}
-            onClick={save}
-          >
+          <button type="button" className={editing ? 'btn btn-primary' : 'btn btn-accent'} disabled={!canSave} onClick={save}>
             {saving ? 'Saving' : editing ? 'Save changes' : 'Add to library'}
           </button>
         </>
@@ -464,355 +329,148 @@ export function EntryForm({ entry, draft, merge, entries, onAddToExisting, allTa
           }
         }}
       >
-        {duplicate && (
-          <div className="dup-warn" role="status">
-            <div className="dup-text">
-              <strong>Already in your library</strong>
-              <span>
-                {duplicate.name || domainOf(duplicate.sourceUrl)} has the same{' '}
-                {pageKeyMatch(duplicate.sourceUrl, url) ? 'page' : 'code'}.
-              </span>
-            </div>
-            <div className="dup-actions">
-              {onAddToExisting && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() =>
-                    onAddToExisting(duplicate.id, {
-                      files: files.filter((f) => f.content.trim()),
-                      dependencies,
-                      installCommand: installCommand.trim(),
-                      reference: refHtml.trim() || refCss.trim() ? { html: refHtml, css: refCss } : null,
-                      clip: clip?.clip,
-                    })
-                  }
-                >
-                  Add to existing
-                </button>
-              )}
-              <button type="button" className="btn btn-sm btn-invisible" onClick={() => setDupDismissed(true)}>
-                Save anyway
-              </button>
-            </div>
-          </div>
-        )}
-
         <div className="field">
           <span className="label">
-            Screenshot <span className="req">Required</span>
+            Picture <span className="hint">or a clip up to {MAX_CLIP_SECONDS} seconds</span>
           </span>
           <input
-            ref={imageInput}
+            ref={picture}
             type="file"
-            accept="image/*"
+            accept="image/*,video/*"
             hidden
             onChange={(e) => {
               const f = e.target.files?.[0]
-              if (f) takeImage(f)
+              if (f) void change(f.type.startsWith('video/') ? { clip: f } : { image: f })
               e.target.value = ''
             }}
           />
           {image ? (
             <div className="shot-preview">
-              <img src={previewUrl} alt="" />
+              {clip ? (
+                <video src={blobUrl(clip.clip)} poster={blobUrl(image.thumb)} muted loop autoPlay playsInline aria-label="The clip" />
+              ) : (
+                <img src={blobUrl(image.thumb)} alt="" />
+              )}
               <div className="shot-meta">
                 <span>
-                  {image.imageW} × {image.imageH}
+                  {clip ? `${formatSeconds(clip.clipDuration)} clip` : `${image.imageW} × ${image.imageH}`}
                 </span>
-                <button type="button" className="btn btn-sm" onClick={() => imageInput.current?.click()}>
-                  Replace
+                <button
+                  type="button"
+                  className="btn btn-sm btn-invisible"
+                  onClick={() => {
+                    setImage(null)
+                    setClip(null)
+                    setMediaChanged(true)
+                  }}
+                >
+                  Remove
+                </button>
+                <button type="button" className="btn btn-sm" disabled={busy} onClick={() => picture.current?.click()}>
+                  {busy ? 'Reading' : 'Replace'}
                 </button>
               </div>
             </div>
           ) : (
             <button
               type="button"
-              className={`dropzone${imageError ? ' has-error' : ''}`}
-              onClick={() => imageInput.current?.click()}
+              className={`dropzone${mediaError ? ' has-error' : ''}`}
+              onClick={() => picture.current?.click()}
               data-autofocus={!editing ? true : undefined}
-              disabled={imageBusy}
+              disabled={busy}
             >
               <ImageIcon size={20} />
-              <span className="dz-main">{imageBusy ? 'Reading image' : 'Choose a screenshot'}</span>
-              <span className="dz-sub">or paste or drop it here</span>
+              <span className="dz-main">{busy ? 'Reading the file' : 'Choose a picture or clip'}</span>
+              <span className="dz-sub hint-desktop">or paste or drop it here</span>
             </button>
           )}
-          {imageError && <p className="field-error">{imageError}</p>}
+          {mediaError && (
+            <p className="field-error" role="alert">
+              {mediaError}
+            </p>
+          )}
         </div>
 
         <div className="field">
           <label className="label" htmlFor="f-url">
-            Source link <span className="req">Required</span>
+            Link
           </label>
           <input
-            ref={urlInput}
+            ref={link}
             id="f-url"
-            className={`input${urlError ? ' has-error' : ''}`}
+            className={`input${urlTouched && badUrl ? ' has-error' : ''}`}
             type="url"
             inputMode="url"
             autoComplete="off"
             autoCapitalize="off"
             autoCorrect="off"
             spellCheck={false}
-            placeholder="https://"
+            placeholder="Where you found it"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
             onBlur={() => setUrlTouched(true)}
+            aria-invalid={urlTouched && badUrl}
+            aria-describedby={urlTouched && badUrl ? 'f-url-error' : undefined}
             enterKeyHint="next"
           />
-          {urlError && <p className="field-error">{urlError}</p>}
+          {urlTouched && badUrl && (
+            <p className="field-error" id="f-url-error">
+              Enter a full web address, like dribbble.com/shots/123
+            </p>
+          )}
         </div>
-
-        {image && (
-          <div className="field">
-            <div className="ai-fill">
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={aiBusy || imageBusy}
-                onClick={() => (aiReady(ai) ? runAi() : setAiSetup(true))}
-              >
-                <SparkleIcon /> {aiBusy ? 'Filling' : 'Fill with AI'}
-              </button>
-              {aiBusy ? (
-                <button type="button" className="btn btn-sm btn-invisible" onClick={stopAi}>
-                  Stop
-                </button>
-              ) : (
-                <span className="ai-fill-note" role="status">
-                  {aiNote || (aiReady(ai) ? 'Name, type, tech and a recreate prompt' : 'Uses your own API key')}
-                </span>
-              )}
-            </div>
-            {aiError && (
-              <p className="field-error" role="alert">
-                {aiError}
-              </p>
-            )}
-            {aiSetup && !aiBusy && (
-              <AiSetupInline
-                onSaved={() => {
-                  setAiSetup(false)
-                  runAi()
-                }}
-                onCancel={() => setAiSetup(false)}
-              />
-            )}
-          </div>
-        )}
 
         <div className="field">
           <label className="label" htmlFor="f-name">
-            Name {autoHint('name', name)}
+            Name
           </label>
           <input
             id="f-name"
             className="input"
-            placeholder={normalized ? domainOf(normalized) : 'Pricing toggle'}
+            placeholder={sourceUrl ? domainOf(sourceUrl) : 'Pricing toggle'}
             value={name}
             onChange={(e) => setName(e.target.value)}
+            autoComplete="off"
             enterKeyHint="next"
           />
         </div>
 
-        <div className="field">
-          <label className="label" htmlFor="f-tags">
-            Tags
-          </label>
-          <TagInput id="f-tags" value={tags} onChange={setTags} suggestions={allTags} />
-        </div>
+        <CategoryField categories={categories} value={category} onChange={setCategory} />
 
-        <div className="field-row">
+        {open.code && <FilesEditor files={files.length ? files : [blankFile()]} onChange={setFiles} focus={open.code === 'new'} />}
+
+        {open.notes && (
           <div className="field">
-            <label className="label" htmlFor="f-type">
-              Type {autoHint('type', type)}
+            <label className="label" htmlFor="f-notes">
+              Notes
             </label>
-            <select
-              id="f-type"
-              className="select"
-              value={type}
-              onChange={(e) => setType(e.target.value as ComponentType | '')}
-            >
-              <option value="">Not set</option>
-              {COMPONENT_TYPES.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
+            <textarea
+              id="f-notes"
+              className="input textarea"
+              rows={4}
+              autoFocus={open.notes === 'new'}
+              placeholder="How it moves, where you might use it, a prompt that recreates it"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+            />
           </div>
+        )}
+
+        {open.tags && (
           <div className="field">
-            <label className="label" htmlFor="f-license">
-              License {autoHint('license', license)}
+            <label className="label" htmlFor="f-tags">
+              Tags
             </label>
-            <select
-              id="f-license"
-              className="select"
-              value={license}
-              onChange={(e) => setLicense(e.target.value as License)}
-            >
-              {LICENSES.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.label}
-                </option>
-              ))}
-            </select>
+            <TagInput id="f-tags" value={tags} onChange={setTags} suggestions={allTags} autoFocus={open.tags === 'new'} />
           </div>
-        </div>
+        )}
 
-        <div className="field">
-          <label className="label" htmlFor="f-tech">
-            Tech {autoHint('tech', tech)}
-          </label>
-          <TagInput
-            id="f-tech"
-            value={tech}
-            onChange={setTech}
-            suggestions={techSuggestions}
-            placeholder="tailwind, motion, gsap"
-            showAllWhenEmpty
-          />
-        </div>
-
-        {!more ? (
-          <button type="button" className="btn btn-block btn-dashed" onClick={() => setMore(true)}>
-            <PlusIcon /> Code, prompts, clip or reference
-          </button>
-        ) : (
-          <>
-            <FilesEditor files={files} onChange={setFiles} />
-
-            <div className="field">
-              <label className="label" htmlFor="f-deps">
-                Dependencies {autoHint('deps', dependencies)}
-              </label>
-              <TagInput
-                id="f-deps"
-                value={dependencies}
-                onChange={setDependencies}
-                suggestions={[]}
-                placeholder="motion, clsx, tailwind-merge"
-              />
-            </div>
-
-            <div className="field">
-              <label className="label" htmlFor="f-install">
-                Install command
-              </label>
-              <input
-                id="f-install"
-                className="input mono"
-                placeholder={dependencies.length ? `npm i ${dependencies.join(' ')}` : 'npx shadcn@latest add ...'}
-                value={installCommand}
-                onChange={(e) => setInstallCommand(e.target.value)}
-                autoCapitalize="off"
-                autoCorrect="off"
-                spellCheck={false}
-              />
-            </div>
-
-            <div className="field">
-              <span className="label">Prompts</span>
-              <div className="prompt-list">
-                {prompts.map((p, i) => (
-                  <div key={i} className="prompt-edit">
-                    <textarea
-                      className="input textarea"
-                      rows={2}
-                      aria-label={`Prompt ${i + 1}`}
-                      placeholder={i === 0 ? 'A prompt that recreates this component' : 'Another prompt'}
-                      value={p}
-                      onChange={(e) => setPrompts(prompts.map((x, j) => (j === i ? e.target.value : x)))}
-                    />
-                    {(prompts.length > 1 || p) && (
-                      <button
-                        type="button"
-                        className="btn btn-icon btn-invisible"
-                        aria-label={`Remove prompt ${i + 1}`}
-                        onClick={() => setPrompts(prompts.length > 1 ? prompts.filter((_, j) => j !== i) : [''])}
-                      >
-                        <XIcon />
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-              <button type="button" className="btn btn-sm btn-invisible add-prompt" onClick={() => setPrompts([...prompts, ''])}>
-                <PlusIcon /> Add prompt
-              </button>
-            </div>
-
-            <div className="field">
-              <span className="label">
-                Clip <span className="hint">Up to {MAX_CLIP_SECONDS} seconds</span>
-              </span>
-              <input
-                ref={clipInput}
-                type="file"
-                accept="video/*"
-                hidden
-                onChange={(e) => {
-                  const f = e.target.files?.[0]
-                  if (f) takeClip(f)
-                  e.target.value = ''
-                }}
-              />
-              {clip ? (
-                <div className="clip-row">
-                  <FilmIcon />
-                  <span className="clip-info">
-                    {formatSeconds(clip.clipDuration)}
-                    {clip.clipW ? ` · ${clip.clipW} × ${clip.clipH}` : ''}
-                  </span>
-                  <button type="button" className="btn btn-sm" onClick={() => clipInput.current?.click()}>
-                    Replace
-                  </button>
-                  <button type="button" className="btn btn-sm btn-danger-text" onClick={() => setClip(null)}>
-                    Remove
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className={`btn btn-block${clipError ? ' has-error' : ''}`}
-                  onClick={() => clipInput.current?.click()}
-                  disabled={clipBusy}
-                >
-                  <FilmIcon /> {clipBusy ? 'Checking clip length' : 'Choose a clip'}
-                </button>
-              )}
-              {clipError && (
-                <p className="field-error" role="alert" ref={clipErrorRef}>
-                  {clipError}
-                </p>
-              )}
-            </div>
-
-            <details className="field ref-fields" open={!!(refHtml || refCss)}>
-              <summary className="label">
-                Reference <span className="hint">HTML and CSS copied from a live site</span>
-              </summary>
-              <textarea
-                className="input textarea mono"
-                rows={4}
-                spellCheck={false}
-                aria-label="Reference HTML"
-                placeholder="HTML"
-                value={refHtml}
-                onChange={(e) => setRefHtml(e.target.value)}
-              />
-              <textarea
-                className="input textarea mono"
-                rows={4}
-                spellCheck={false}
-                aria-label="Reference CSS"
-                placeholder="CSS"
-                value={refCss}
-                onChange={(e) => setRefCss(e.target.value)}
-              />
-            </details>
-          </>
+        {!(open.code && open.notes && open.tags) && (
+          <div className="cat-chips">
+            {reveal('code', 'Code')}
+            {reveal('notes', 'Notes')}
+            {reveal('tags', 'Tags')}
+          </div>
         )}
         <button type="submit" hidden />
       </form>

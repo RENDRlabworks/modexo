@@ -1,15 +1,15 @@
 import type { CodeFile, Entry, Project } from './types'
 import { highlight, langForFile } from './highlight'
-import { licenseLabel, typeLabel } from './taxonomy'
-import { formatSeconds } from './media'
+import { domainOf, formatSeconds } from './media'
+import { PAGE_CSS, PAGE_HTML } from './model'
 import { zip, type ZipFile } from './zip'
 
 /**
- * Copy for AI. Everything an AI coding tool needs to rebuild a component, as Markdown:
- * what it is, where it came from, how to install it, every file, and the prompts.
+ * Copy for AI. Everything an AI coding tool needs to rebuild a component, as Markdown: what it is, where it came
+ * from, the notes on it and all its code.
  *
- * Two shapes: one document for the clipboard, with the code inline, and a folder (zipped)
- * with a README that points at the screenshot, clip and code files next to it.
+ * Two shapes: one document for the clipboard, with the code inline, and a folder (zipped) with a README that points
+ * at the picture, clip and code files next to it.
  */
 
 /** Markdown code fence names for highlight.js ids. */
@@ -22,17 +22,11 @@ function fence(content: string, lang: string) {
   return `${ticks}${FENCE[lang] ?? lang}\n${content}\n${ticks}`
 }
 
-export function installFor(e: Pick<Entry, 'installCommand' | 'dependencies'>) {
-  return e.installCommand || (e.dependencies.length ? `npm i ${e.dependencies.join(' ')}` : '')
-}
-
 /** Paths, relative to the entry's README, of what sits next to it in a folder. */
 interface FolderParts {
   screenshot: string
   clip?: string
   files: string[]
-  html?: string
-  css?: string
 }
 
 interface BundleOptions {
@@ -49,26 +43,26 @@ export function entryBundle(e: Entry, opts: BundleOptions = {}): string {
   const out: string[] = []
   out.push(`${h(1)} ${e.name || 'Component'}`)
   const facts = [
-    `Source: ${e.sourceUrl}`,
-    e.type && `Type: ${typeLabel(e.type)}`,
-    e.tech.length > 0 && `Tech: ${e.tech.join(', ')}`,
-    e.license !== 'unknown' && `License: ${licenseLabel(e.license)}`,
+    e.sourceUrl && `Source: ${e.sourceUrl}`,
+    e.category && `Category: ${e.category}`,
+    e.tags.length > 0 && `Tags: ${e.tags.join(', ')}`,
     opts.note && `Used for: ${opts.note}`,
     opts.folder?.clip && `Clip: [${opts.folder.clip}](${opts.folder.clip}), ${formatSeconds(e.clipDuration)}`,
   ].filter(Boolean)
-  out.push(facts.map((f) => `- ${f}`).join('\n'))
-  if (opts.folder) out.push(`![Screenshot of ${e.name || 'the component'}](${opts.folder.screenshot})`)
-  if (e.prompts.length) {
-    out.push(`${h(2)} What to build`)
-    out.push(e.prompts.join('\n\n'))
-  }
-  const install = installFor(e)
-  if (install) {
-    out.push(`${h(2)} Install`)
-    out.push(fence(install, 'bash'))
+  if (facts.length) out.push(facts.map((f) => `- ${f}`).join('\n'))
+  if (opts.folder) out.push(`![Picture of ${e.name || 'the component'}](${opts.folder.screenshot})`)
+  if (e.notes) {
+    out.push(`${h(2)} Notes`)
+    out.push(e.notes)
   }
   if (e.files.length) {
-    out.push(`${h(2)} ${e.files.length > 1 ? 'Files' : 'Code'}`)
+    out.push(`${h(2)} Code`)
+    const page = e.files.map((f) => f.name).filter((n) => n === PAGE_HTML || n === PAGE_CSS)
+    if (page.length) {
+      out.push(
+        `${page.join(' and ')} ${page.length > 1 ? 'were' : 'was'} copied from the live page: rendered markup and computed styles, for matching the look. Not the component's source.`,
+      )
+    }
     if (opts.folder) {
       out.push(opts.folder.files.map((p) => `- [${p}](${p})`).join('\n'))
     } else {
@@ -76,16 +70,6 @@ export function entryBundle(e: Entry, opts: BundleOptions = {}): string {
         if (f.name) out.push(`${h(3)} ${f.name}`)
         out.push(fence(f.content, langForFile(f)))
       }
-    }
-  }
-  if (e.reference) {
-    out.push(`${h(2)} Reference from the live site`)
-    out.push('Rendered markup and computed styles, for matching the look. Not production source.')
-    if (opts.folder) {
-      out.push([opts.folder.html, opts.folder.css].filter(Boolean).map((p) => `- [${p}](${p})`).join('\n'))
-    } else {
-      if (e.reference.html) out.push(fence(e.reference.html, 'html'))
-      if (e.reference.css) out.push(fence(e.reference.css, 'css'))
     }
   }
   return out.join('\n\n') + '\n'
@@ -108,7 +92,7 @@ function projectHead(p: Project, parts: ProjectPart[], link: (i: number) => stri
         const name = e.name || 'Component'
         const href = link(i)
         const label = href ? `[${name}](${href})` : name
-        const extra = [e.type && typeLabel(e.type), note].filter(Boolean).join(': ')
+        const extra = [e.category, note].filter(Boolean).join(': ')
         return `${i + 1}. ${label}${extra ? ` (${extra})` : ''}`
       })
       .join('\n'),
@@ -197,7 +181,7 @@ async function bytes(b: Blob) {
 }
 
 /**
- * One entry's folder, with paths relative to it: README.md, screenshot, clip, code files and the reference.
+ * One entry's folder, with paths relative to it: README.md, the picture, the clip and the code files.
  * The library folder (see folder.ts) stores each component the same way.
  */
 export async function entryFiles(e: Entry, note?: string): Promise<ZipFile[]> {
@@ -213,17 +197,7 @@ export async function entryFiles(e: Entry, note?: string): Promise<ZipFile[]> {
   const names = codeFileNames(e.files)
   const files = names.map((n) => `files/${n}`)
   e.files.forEach((f, i) => out.push({ path: files[i], data: f.content.replace(/\s*$/, '\n'), date }))
-  let html: string | undefined
-  let css: string | undefined
-  if (e.reference?.html) {
-    html = 'reference/reference.html'
-    out.push({ path: html, data: e.reference.html, date })
-  }
-  if (e.reference?.css) {
-    css = 'reference/reference.css'
-    out.push({ path: css, data: e.reference.css, date })
-  }
-  const readme = entryBundle(e, { note, folder: { screenshot, clip, files, html, css } })
+  const readme = entryBundle(e, { note, folder: { screenshot, clip, files } })
   out.unshift({ path: 'README.md', data: readme, date })
   return out
 }
@@ -233,7 +207,7 @@ async function entryFolder(e: Entry, dir: string, note?: string): Promise<ZipFil
 }
 
 export async function entryZip(e: Entry): Promise<{ blob: Blob; name: string }> {
-  const dir = slugify(e.name || e.sourceUrl.replace(/^https?:\/\/(www\.)?/, ''))
+  const dir = slugify(e.name || domainOf(e.sourceUrl))
   return { blob: zip(await entryFolder(e, dir)), name: `${dir}.zip` }
 }
 
@@ -243,7 +217,7 @@ export async function projectZip(p: Project, parts: ProjectPart[]): Promise<{ bl
   const dirs = parts.map(({ entry }, i) => `${String(i + 1).padStart(width, '0')}-${slugify(entry.name || 'component')}`)
   const files: ZipFile[] = []
   const head = projectHead(p, parts, (i) => `${dirs[i]}/README.md`)
-  head.push('Each component has its own folder with a README, its screenshot and its code.')
+  head.push('Each component has its own folder with a README, its picture and its code.')
   files.push({ path: `${root}/README.md`, data: head.join('\n\n') + '\n', date: new Date(p.updatedAt) })
   for (let i = 0; i < parts.length; i++) {
     files.push(...(await entryFolder(parts[i].entry, `${root}/${dirs[i]}`, parts[i].note)))
@@ -251,7 +225,7 @@ export async function projectZip(p: Project, parts: ProjectPart[]): Promise<{ bl
   return { blob: zip(files), name: `${root}.zip` }
 }
 
-// ---------------------------------------------------------------- screenshot to clipboard
+// ---------------------------------------------------------------- picture to clipboard
 
 /** PNG is the one image type every browser's clipboard takes. */
 async function asPng(b: Blob): Promise<Blob> {

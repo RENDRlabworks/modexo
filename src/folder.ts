@@ -1,6 +1,6 @@
 import type { Entry, Project } from './types'
 import * as db from './db'
-import { normalizeEntryMeta, normalizeProject } from './model'
+import { entryRecord, normalizeEntryMeta, normalizeProject } from './model'
 import { entryFiles, extOf, slugify } from './bundle'
 
 /**
@@ -12,7 +12,7 @@ import { entryFiles, extOf, slugify } from './bundle'
  *   README.md
  *   components/<name>-<id8>/             one per component, the same folder Download for AI makes,
  *     entry.json                         plus entry.json (what Modexo reads back) and the grid thumbnail
- *     README.md, screenshot.png, thumb.webp, clip.webm, files/..., reference/...
+ *     README.md, screenshot.png, thumb.webp, clip.webm, files/...
  *   projects/<name>-<id8>.json
  *   deleted/<id>.json                    deletes, so other computers remove them too
  *
@@ -52,7 +52,7 @@ const LAST_KEY = 'modexo:folderLastSync'
 const ROOT_README = `# Modexo library
 
 This folder holds a Modexo library. Each component has its own folder in \`components/\` with a README, its
-screenshot and its code, so AI coding tools can read it. Projects are in \`projects/\`.
+picture and its code, so AI coding tools can read it. Projects are in \`projects/\`.
 
 Make changes in Modexo rather than here. Modexo reads \`entry.json\` in each component folder and rewrites the
 other files from it.
@@ -179,25 +179,7 @@ function entryJson(e: Entry, files: { image: string; thumb: string; clip?: strin
   return {
     format: 'modexo-entry',
     version: 1,
-    id: e.id,
-    createdAt: e.createdAt,
-    updatedAt: e.updatedAt,
-    name: e.name,
-    sourceUrl: e.sourceUrl,
-    type: e.type,
-    tech: e.tech,
-    tags: e.tags,
-    license: e.license,
-    dependencies: e.dependencies,
-    installCommand: e.installCommand,
-    prompts: e.prompts,
-    files: e.files,
-    reference: e.reference,
-    imageW: e.imageW,
-    imageH: e.imageH,
-    clipW: e.clipW,
-    clipH: e.clipH,
-    clipDuration: e.clipDuration,
+    ...entryRecord(e),
     media: {
       image: mediaInfo(files.image, e.image),
       thumb: mediaInfo(files.thumb, e.thumb),

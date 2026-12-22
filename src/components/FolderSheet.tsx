@@ -99,7 +99,7 @@ export function FolderSheet({ status, onChoose, onAllow, onSyncNow, onStop, onCl
               apps carry it to your other computers, where Modexo picks it up.
             </p>
             <ul className="folder-points">
-              <li>Each component gets its own folder with a README, its screenshot and its code, so AI coding tools can read your library too.</li>
+              <li>Each component gets its own folder with a README, its picture and its code, so AI coding tools can read your library too.</li>
               <li>The library stays in this browser as well, so Modexo works offline and saves to the folder as you go.</li>
               <li>Already using a folder on another computer? Choose the same one and the two libraries merge.</li>
             </ul>

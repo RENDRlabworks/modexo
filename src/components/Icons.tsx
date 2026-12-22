@@ -100,11 +100,6 @@ export const ContrastIcon = (p: P) => (
     <path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor" stroke="none" />
   </Svg>
 )
-export const ArrowLeftIcon = (p: P) => (
-  <Svg {...p}>
-    <path d="M13 8H3M7 4 3 8l4 4" />
-  </Svg>
-)
 const cloud = 'M4.75 12.75h6.5a3 3 0 0 0 .35-5.98 4 4 0 0 0-7.6.98 2.5 2.5 0 0 0 .75 5z'
 export const CloudIcon = (p: P) => (
   <Svg {...p}>
@@ -158,22 +153,10 @@ export const SparkleIcon = (p: P) => (
     <path d="M8 2.5 9.2 6.8 13.5 8l-4.3 1.2L8 13.5 6.8 9.2 2.5 8l4.3-1.2z" />
   </Svg>
 )
-export const SlidersIcon = (p: P) => (
-  <Svg {...p}>
-    <path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6" />
-    <circle cx="10" cy="4.5" r="1.5" />
-    <circle cx="6" cy="11.5" r="1.5" />
-  </Svg>
-)
 export const SettingsIcon = (p: P) => (
   <Svg {...p}>
     <circle cx="8" cy="8" r="2" />
     <path d="M8 1.75v1.5M8 12.75v1.5M14.25 8h-1.5M3.25 8h-1.5M12.4 3.6l-1.06 1.06M4.66 11.34 3.6 12.4M12.4 12.4l-1.06-1.06M4.66 4.66 3.6 3.6" />
-  </Svg>
-)
-export const CommandIcon = (p: P) => (
-  <Svg {...p}>
-    <path d="M6 6V4.5A1.5 1.5 0 1 0 4.5 6H6Zm0 0v4m0-4h4m-4 4v1.5A1.5 1.5 0 1 1 4.5 10H6Zm0 0h4m0-4V4.5A1.5 1.5 0 1 1 11.5 6H10Zm0 0v4m0 0v1.5a1.5 1.5 0 1 0 1.5-1.5H10Z" />
   </Svg>
 )
 export const PanelIcon = (p: P) => (
@@ -182,34 +165,9 @@ export const PanelIcon = (p: P) => (
     <path d="M6.25 2.5v11" />
   </Svg>
 )
-export const ShapesIcon = (p: P) => (
-  <Svg {...p}>
-    <path d="M4.5 2 7 6.5H2z" />
-    <circle cx="11.5" cy="4.5" r="2.5" />
-    <rect x="2" y="9.5" width="5" height="4.5" rx="1" />
-    <rect x="9" y="9.5" width="5" height="4.5" rx="1" />
-  </Svg>
-)
-export const CodeIcon = (p: P) => (
-  <Svg {...p}>
-    <path d="m5.5 4.5-3.5 3.5 3.5 3.5M10.5 4.5 14 8l-3.5 3.5" />
-  </Svg>
-)
-export const TagIcon = (p: P) => (
-  <Svg {...p}>
-    <path d="M2 2.9V8a1 1 0 0 0 .3.7l5.9 5.9a1.3 1.3 0 0 0 1.8 0l4.6-4.6a1.3 1.3 0 0 0 0-1.8L8.7 2.3A1 1 0 0 0 8 2H2.9a.9.9 0 0 0-.9.9z" />
-    <circle cx="5.25" cy="5.25" r=".75" fill="currentColor" />
-  </Svg>
-)
 export const ShieldIcon = (p: P) => (
   <Svg {...p}>
     <path d="M8 1.75 13 3.5v4.1c0 3.1-2.1 5.5-5 6.65C5.1 13.1 3 10.7 3 7.6V3.5z" />
     <path d="m5.75 8 1.6 1.6 2.9-3.1" />
-  </Svg>
-)
-export const InboxIcon = (p: P) => (
-  <Svg {...p}>
-    <path d="M2.5 9.5h3l1 1.5h3l1-1.5h3" />
-    <path d="M4 3.5h8l1.5 6v3a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-3z" />
   </Svg>
 )

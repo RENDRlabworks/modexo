@@ -1,5 +1,5 @@
 import type { Entry, Project, Tombstone } from './types'
-import { normalizeEntry, normalizeProject } from './model'
+import { entryRecord, normalizeEntry, normalizeProject } from './model'
 
 const DB_NAME = 'modexo'
 const STORE = 'entries'
@@ -53,20 +53,26 @@ function tx<T>(
   )
 }
 
+/** What is written for an entry: the stored form, its media and its sync bookkeeping. */
+const toRow = (e: Entry) => ({
+  ...entryRecord(e),
+  image: e.image,
+  thumb: e.thumb,
+  clip: e.clip,
+  imagePath: e.imagePath,
+  thumbPath: e.thumbPath,
+  clipPath: e.clipPath,
+  syncedAt: e.syncedAt,
+})
+
 export async function getAll(): Promise<Entry[]> {
   const all = await tx<Record<string, unknown>[]>('readonly', (s) => s.getAll())
   return all.map(normalizeEntry).sort((a, b) => b.createdAt - a.createdAt)
 }
 
-export function put(entry: Entry): Promise<void> {
-  return tx('readwrite', (s) => {
-    s.put(entry)
-  })
-}
-
 export function putMany(entries: Entry[]): Promise<void> {
   return tx('readwrite', (s) => {
-    for (const e of entries) s.put(e)
+    for (const e of entries) s.put(toRow(e))
   })
 }
 

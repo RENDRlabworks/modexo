@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import type { SyncStatus } from '../sync'
+import type { Theme } from '../prefs'
 import { folderOn, type FolderStatus } from '../folder'
 import { describeFolder, describeSync, relativeTime } from './SyncButton'
 import { backupIsFresh, isPersisted, lastBackup, NUDGE_AFTER, type Backup } from '../protection'
-import { CloudIcon, ContrastIcon, DownloadIcon, FolderIcon, KebabIcon, SettingsIcon, SparkleIcon, SyncIcon, UploadIcon } from './Icons'
-
-export type Theme = 'system' | 'light' | 'dark'
+import { useDropdown } from './Dropdown'
+import { CloudIcon, ContrastIcon, DownloadIcon, FolderIcon, KebabIcon, SettingsIcon, SyncIcon, UploadIcon } from './Icons'
 
 interface Props {
   count: number
@@ -17,15 +17,9 @@ interface Props {
   onSyncNow: () => void
   onSignIn: () => void
   onSignOut: () => void
-  onAiSettings: () => void
-  onFillMissing: () => void
   folder: FolderStatus
   onFolder: () => void
-  /** Opens upward, for a trigger at the bottom of the screen. */
-  placement?: 'down' | 'up'
-  /** Shows a labeled trigger instead of an icon-only one. */
-  label?: string
-  /** Renders the trigger as a sidebar row. */
+  /** Renders the trigger as a row in the sidebar, with the menu opening upward from it. */
   nav?: boolean
 }
 
@@ -35,6 +29,7 @@ function formatBytes(n: number) {
   return `${(n / 1024 ** 3).toFixed(2)} GB`
 }
 
+/** Settings: where the library is kept, backups and the theme. */
 export function Menu({
   count,
   theme,
@@ -45,22 +40,17 @@ export function Menu({
   onSyncNow,
   onSignIn,
   onSignOut,
-  onAiSettings,
-  onFillMissing,
   folder,
   onFolder,
-  placement = 'down',
-  label,
   nav,
 }: Props) {
   const signedIn = ['synced', 'syncing', 'offline', 'error'].includes(sync.state)
   const inFolder = folderOn(folder)
   const safe = signedIn || inFolder
-  const [open, setOpen] = useState(false)
+  const { open, setOpen, ref, onKeyDown } = useDropdown()
   const [usage, setUsage] = useState('')
   const [backup, setBackup] = useState<Backup | null>(null)
   const [persisted, setPersisted] = useState<boolean | null>(null)
-  const ref = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -71,27 +61,17 @@ export function Menu({
       .catch(() => {})
     setBackup(lastBackup())
     isPersisted().then(setPersisted)
-    const onDown = (e: PointerEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false)
-    }
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
-    document.addEventListener('pointerdown', onDown)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('pointerdown', onDown)
-      document.removeEventListener('keydown', onKey)
-    }
   }, [open])
 
   return (
-    <div className={`menu${placement === 'up' ? ' menu-up' : ''}`} ref={ref}>
+    <div className={`menu${nav ? ' menu-up' : ''}`} ref={ref} onKeyDown={onKeyDown}>
       <button
         type="button"
-        className={nav ? `side-row${open ? ' is-on' : ''}` : label ? 'btn btn-invisible menu-labeled' : 'btn btn-icon'}
-        aria-label={label ? undefined : 'Library menu'}
+        className={nav ? `side-row${open ? ' is-on' : ''}` : 'btn btn-icon'}
+        aria-label={nav ? undefined : 'Settings'}
         aria-expanded={open}
         aria-haspopup="menu"
-        data-tip={nav ? label : undefined}
+        data-tip={nav ? 'Settings' : undefined}
         data-count={nav ? '' : undefined}
         onClick={() => setOpen(!open)}
       >
@@ -101,12 +81,8 @@ export function Menu({
               <SettingsIcon />
             </span>
             <span className="side-label" data-lab>
-              {label}
+              Settings
             </span>
-          </>
-        ) : label ? (
-          <>
-            <SettingsIcon /> <span>{label}</span>
           </>
         ) : (
           <KebabIcon />
@@ -123,10 +99,10 @@ export function Menu({
         }}
       />
       {open && (
-        <div className="menu-pop" role="menu">
+        <div className="menu-pop" role="menu" aria-label="Settings">
           <div className="menu-head">
             <div>
-              {count} {count === 1 ? 'entry' : 'entries'}
+              {count} {count === 1 ? 'component' : 'components'}
               {usage && <> · {usage} on this device</>}
             </div>
             {count > 0 && (
@@ -228,30 +204,6 @@ export function Menu({
             <UploadIcon /> Import library
           </button>
           <div className="menu-sep" />
-          <button
-            type="button"
-            role="menuitem"
-            className="menu-item"
-            disabled={!count}
-            onClick={() => {
-              setOpen(false)
-              onFillMissing()
-            }}
-          >
-            <SparkleIcon /> Fill in missing details
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="menu-item"
-            onClick={() => {
-              setOpen(false)
-              onAiSettings()
-            }}
-          >
-            <SparkleIcon /> AI fill settings
-          </button>
-          <div className="menu-sep" />
           <div className="menu-theme">
             <ContrastIcon />
             <span>Theme</span>
@@ -270,7 +222,7 @@ export function Menu({
               ))}
             </div>
           </div>
-          <p className="menu-note">Export saves a backup file of the whole library. Importing one merges it in: newer edits win, nothing gets deleted.</p>
+          <p className="menu-note">Export saves a backup file of the whole library. Importing one adds it in: newer edits win and nothing is deleted.</p>
         </div>
       )}
     </div>

@@ -30,7 +30,11 @@ export function Sheet({ title, onClose, children, footer, closing, dirty }: Prop
   }, [closing])
 
   useEffect(() => {
-    if (confirming) keepRef.current?.focus({ preventScroll: true })
+    if (!confirming) return
+    // Staying puts the cursor back where it was.
+    const was = document.activeElement as HTMLElement | null
+    keepRef.current?.focus({ preventScroll: true })
+    return () => was?.focus({ preventScroll: true })
   }, [confirming])
 
   // Back to a clean form (or a save started): nothing left to confirm.
@@ -54,7 +58,8 @@ export function Sheet({ title, onClose, children, footer, closing, dirty }: Prop
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
+      // A list or a small field inside the sheet can have an Escape of its own.
+      if (e.key !== 'Escape' || (e.target as Element).closest?.('[data-own-escape]')) return
       e.stopPropagation()
       // Esc while asking means keep editing.
       if (live.current.confirming) setConfirming(false)

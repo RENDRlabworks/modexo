@@ -1,6 +1,6 @@
 import type { Entry, Project, Tombstone } from './types'
 import * as db from './db'
-import { normalizeEntryMeta, normalizeProject } from './model'
+import { entryRecord, normalizeEntryMeta, normalizeProject } from './model'
 
 export type SyncState =
   | 'checking'
@@ -126,35 +126,15 @@ async function download(path: string, url: string | undefined, type: string): Pr
   return attempt(`/api/media?path=${encodeURIComponent(path)}`)
 }
 
-function toRemote(e: Entry) {
-  return {
-    id: e.id,
-    createdAt: e.createdAt,
-    updatedAt: e.updatedAt,
-    name: e.name,
-    sourceUrl: e.sourceUrl,
-    tags: e.tags,
-    files: e.files,
-    dependencies: e.dependencies,
-    installCommand: e.installCommand,
-    license: e.license,
-    type: e.type,
-    tech: e.tech,
-    reference: e.reference,
-    prompts: e.prompts,
-    imageW: e.imageW,
-    imageH: e.imageH,
-    clipW: e.clipW,
-    clipH: e.clipH,
-    clipDuration: e.clipDuration,
-    imagePath: e.imagePath,
-    thumbPath: e.thumbPath,
-    clipPath: e.clip ? e.clipPath : '',
-    imageType: e.image.type,
-    thumbType: e.thumb.type,
-    clipType: e.clip?.type ?? '',
-  }
-}
+const toRemote = (e: Entry) => ({
+  ...entryRecord(e),
+  imagePath: e.imagePath,
+  thumbPath: e.thumbPath,
+  clipPath: e.clip ? e.clipPath : '',
+  imageType: e.image.type,
+  thumbType: e.thumb.type,
+  clipType: e.clip?.type ?? '',
+})
 
 function toRemoteProject(p: Project) {
   const { syncedAt: _s, ...rest } = p

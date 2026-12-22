@@ -1,5 +1,5 @@
 import type { Entry, Project } from './types'
-import { normalizeEntryMeta, normalizeProject } from './model'
+import { entryRecord, normalizeEntryMeta, normalizeProject } from './model'
 
 /**
  * Library file format (.modexo)
@@ -21,7 +21,7 @@ interface BlobRef {
   type: string
 }
 
-type EntryMeta = Omit<Entry, 'image' | 'thumb' | 'clip' | 'syncedAt' | 'imagePath' | 'thumbPath' | 'clipPath'> & {
+type EntryMeta = ReturnType<typeof entryRecord> & {
   image: BlobRef
   thumb: BlobRef
   clip: BlobRef | null
@@ -50,14 +50,12 @@ export function exportLibrary(entries: Entry[], projects: Project[] = []): Blob 
     offset += b.size
     return ref
   }
-  const metas: EntryMeta[] = entries.map(
-    ({ syncedAt: _s, imagePath: _a, thumbPath: _b, clipPath: _c, ...e }) => ({
-      ...e,
-      image: add(e.image),
-      thumb: add(e.thumb),
-      clip: e.clip ? add(e.clip) : null,
-    }),
-  )
+  const metas: EntryMeta[] = entries.map((e) => ({
+    ...entryRecord(e),
+    image: add(e.image),
+    thumb: add(e.thumb),
+    clip: e.clip ? add(e.clip) : null,
+  }))
   const ids = new Set(entries.map((e) => e.id))
   const header: Header = {
     app: 'modexo',

@@ -1,7 +1,7 @@
 // Builds the extension into extension/dist. Each script is bundled on its own as a classic script,
 // since content scripts and the service worker here don't load as modules.
 // --dev (or MODEXO_EXT_DEV=1) also runs the bridge on localhost, for working on the app locally.
-// --test (or MODEXO_EXT_TEST=1) adds access to every site and a recorder hook, for automated tests.
+// --test (or MODEXO_EXT_TEST=1) adds access to every site and hooks for automated tests, which can't press the toolbar button.
 import { build } from 'vite'
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path'
 
 const root = dirname(fileURLToPath(import.meta.url))
 const out = join(root, 'dist')
-const entries = ['background', 'capture/main', 'bridge', 'offscreen', 'popup', 'options']
+const entries = ['background', 'capture/main', 'bridge', 'offscreen', 'options', 'blocked']
 const flag = (name, env) => process.argv.includes(`--${name}`) || process.env[env] === '1'
 const dev = flag('dev', 'MODEXO_EXT_DEV')
 const test = flag('test', 'MODEXO_EXT_TEST')
@@ -34,7 +34,7 @@ for (const entry of entries) {
   })
 }
 
-for (const f of ['popup.html', 'popup.css', 'options.html', 'options.css', 'offscreen.html']) await cp(join(root, 'src', f), join(out, f))
+for (const f of ['options.html', 'blocked.html', 'pages.css', 'offscreen.html']) await cp(join(root, 'src', f), join(out, f))
 await cp(join(root, 'public'), out, { recursive: true })
 
 const manifest = JSON.parse(await readFile(join(root, 'manifest.json'), 'utf8'))

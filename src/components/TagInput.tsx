@@ -10,14 +10,11 @@ interface Props {
   value: string[]
   onChange: (tags: string[]) => void
   suggestions: string[]
-  placeholder?: string
-  /** Suggestions to show while the field is empty and focused. */
-  showAllWhenEmpty?: boolean
+  autoFocus?: boolean
 }
 
-export function TagInput({ id, value, onChange, suggestions, placeholder = 'pricing, navbar, motion', showAllWhenEmpty }: Props) {
+export function TagInput({ id, value, onChange, suggestions, autoFocus }: Props) {
   const [text, setText] = useState('')
-  const [focused, setFocused] = useState(false)
 
   const commit = (raw: string) => {
     const parts = raw.split(',').map(normalizeTag).filter(Boolean)
@@ -30,7 +27,8 @@ export function TagInput({ id, value, onChange, suggestions, placeholder = 'pric
 
   const matches = useMemo(() => {
     const q = normalizeTag(text)
-    if (!q) return showAllWhenEmpty ? suggestions.filter((s) => !value.includes(s)).slice(0, 12) : []
+    // The most used tags show before anything is typed.
+    if (!q) return suggestions.filter((s) => !value.includes(s)).slice(0, 8)
     return suggestions.filter((s) => !value.includes(s) && s.includes(q) && s !== q).slice(0, 8)
   }, [text, suggestions, value])
 
@@ -65,20 +63,17 @@ export function TagInput({ id, value, onChange, suggestions, placeholder = 'pric
             else setText(v)
           }}
           onKeyDown={onKeyDown}
-          onFocus={() => setFocused(true)}
-          onBlur={() => {
-            setFocused(false)
-            commit(text)
-          }}
-          placeholder={value.length ? '' : placeholder}
+          onBlur={() => commit(text)}
+          placeholder={value.length ? '' : 'dark, minimal, motion'}
+          autoFocus={autoFocus}
           autoCapitalize="off"
           autoCorrect="off"
           spellCheck={false}
           enterKeyHint="done"
         />
       </div>
-      {focused && matches.length > 0 && (
-        <div className="tag-suggest" role="listbox" aria-label="Existing tags">
+      {matches.length > 0 && (
+        <div className="tag-suggest" role="group" aria-label="Tags you use">
           {matches.map((m) => (
             <button
               key={m}

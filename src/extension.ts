@@ -1,65 +1,45 @@
-import type { CodeFile, Reference } from './types'
+import type { CodeFile, Entry } from './types'
+import { cleanCategory } from './categories'
+import { cleanTitle, guessCategory, guessName } from './guess'
+import { normalizeUrl, posterFrom, readClip, readImage, type ClipInfo } from './media'
+import { normalizeFiles } from './model'
+import { makeTile } from './tile'
 
 /**
- * Talks to the Modexo browser extension. The extension keeps captures in a small inbox of its
- * own; a bridge script it runs on this page relays requests over window.postMessage. A capture
- * stays in the inbox until the app saves or discards it, so a closed tab or a crash loses nothing.
+ * Talks to the Modexo browser extension. Saves made on other pages wait in the extension; a bridge script it runs on
+ * this page relays requests over window.postMessage. A save stays there until the app has stored it, so a closed
+ * tab or a crash loses nothing.
  */
 
-export type CaptureKind = 'area' | 'element' | 'code' | 'clip' | 'video'
-
-/** A project as the extension knows it: enough to offer it in the toolbar menu. */
+/** A project as the extension knows it: enough to offer it when saving. */
 export interface ProjectRef {
   id: string
   name: string
 }
 
-/** One inbox item, without its media, for listing. */
-export interface CaptureSummary {
-  id: string
-  createdAt: number
-  kind: CaptureKind
-  url: string
-  title: string
-  name: string
-  /** Small JPEG data URL. */
-  thumb: string
-  files: number
-  hasClip: boolean
-  /** The project picked in the extension when this was captured. Missing from older extensions. */
-  project?: ProjectRef | null
-  /** Saved with one click: added to the library on its own, with no review. */
-  auto?: boolean
-  /** A new thumbnail for the component added from the capture with this id. */
-  retakeOf?: string
-}
-
+/** Something saved on another page. Everything past `clip` depends on the extension's version. */
 export interface Capture {
   id: string
-  createdAt: number
-  kind: CaptureKind
   url: string
   title: string
   name: string
   image: Blob | null
   clip: Blob | null
-  files: CodeFile[]
-  installCommand: string
-  dependencies: string[]
-  reference: Reference | null
+  files?: CodeFile[]
+  /** Chosen when it was saved. Missing from extensions before 0.3. */
+  category?: string
+  notes?: string
   project?: ProjectRef | null
-  auto?: boolean
+  /** From extensions before 0.3: a new picture for the component saved from the capture with this id. */
   retakeOf?: string
 }
 
 const APP = 'modexo-app'
 const EXT = 'modexo-extension'
 
-type Listener = (e: { type: 'changed' } | { type: 'review'; id: string } | { type: 'inbox' }) => void
-
 let seq = 0
 const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
-const listeners = new Set<Listener>()
+const listeners = new Set<() => void>()
 let connected: Promise<string | null> | null = null
 let onHello: ((version: string) => void) | null = null
 
@@ -72,15 +52,9 @@ function onMessage(ev: MessageEvent) {
     pending.delete(d.reply)
     if (d.ok) p.resolve(d.data)
     else p.reject(new Error(d.error || 'The extension could not do that.'))
-  } else if (d.type === 'hello') {
-    onHello?.(String(d.version ?? ''))
-  } else if (d.type === 'changed') {
-    listeners.forEach((l) => l({ type: 'changed' }))
-  } else if (d.type === 'review' && typeof d.id === 'string') {
-    listeners.forEach((l) => l({ type: 'review', id: d.id }))
-  } else if (d.type === 'inbox') {
-    listeners.forEach((l) => l({ type: 'inbox' }))
-  }
+  } else if (d.type === 'hello') onHello?.(String(d.version ?? ''))
+  // Extensions before 0.3 also ask to review a save. The app adds everything by itself now, so it is the same news.
+  else if (['changed', 'review', 'inbox'].includes(d.type)) listeners.forEach((l) => l())
 }
 
 /** Resolves to the extension's version, or null when it isn't installed or doesn't answer. */
@@ -100,7 +74,8 @@ export function connect(): Promise<string | null> {
   return connected
 }
 
-export function subscribe(l: Listener) {
+/** Calls back whenever something was saved on another page. */
+export function subscribe(l: () => void) {
   listeners.add(l)
   return () => {
     listeners.delete(l)
@@ -128,23 +103,40 @@ function request<T>(type: string, payload: Record<string, unknown> = {}, timeout
   })
 }
 
-export const listInbox = () => request<CaptureSummary[]>('list')
+export const listCaptures = () => request<{ id: string }[]>('list')
 export const getCapture = (id: string) => request<Capture>('get', { captureId: id }, 120000)
 export const removeCapture = (id: string) => request<void>('remove', { captureId: id })
-/** Shares the project list so the extension can offer "Save to" a project. Older extensions ignore it. */
-export const shareProjects = (projects: ProjectRef[]) => request<void>('projects', { projects }, 5000)
+/** Shares the categories and projects, so the extension can offer them when saving. */
+export const share = (categories: string[], projects: ProjectRef[]) =>
+  request<void>('projects', { categories, projects }, 5000)
 
-const KIND_LABEL: Record<CaptureKind, string> = {
-  area: 'Screenshot',
-  element: 'Element',
-  code: 'Code',
-  clip: 'Clip',
-  video: 'Video',
-}
-export const kindLabel = (k: CaptureKind) => KIND_LABEL[k] ?? 'Capture'
+const NO_CLIP = { clip: null, clipW: 0, clipH: 0, clipDuration: 0 }
 
-/** Page titles often carry the site name: "Button | Acme UI" becomes "Button". */
-export function cleanTitle(title: string) {
-  const first = title.split(/\s+[|·•–—-]\s+/)[0]?.trim() ?? ''
-  return first.length > 1 && first.length < 80 ? first : title.trim().slice(0, 80)
+/** The component a save becomes. A missing name or category is worked out from the page's title and link. */
+export async function entryFromCapture(c: Capture, known: string[]): Promise<Entry> {
+  const sourceUrl = normalizeUrl(c.url)
+  const files = normalizeFiles(c as unknown as Record<string, unknown>)
+  const name = c.name.trim() || cleanTitle(c.title) || guessName({ sourceUrl, files })
+  const clip: ClipInfo | typeof NO_CLIP = c.clip ? await readClip(c.clip).catch(() => NO_CLIP) : NO_CLIP
+  // A save with no picture, or one that can't be read, still gets in: it is given one.
+  const picture = await Promise.resolve(c.image ?? (clip.clip ? posterFrom(clip.clip) : makeTile({ name, sourceUrl, files })))
+    .then(readImage)
+    .catch(async () => readImage(await makeTile({ name, sourceUrl, files })))
+  const now = Date.now()
+  return {
+    // The save's own id, so two Modexo tabs that both pick it up end up with one component.
+    id: c.id,
+    createdAt: now,
+    updatedAt: now,
+    name,
+    category: c.category === undefined ? guessCategory({ name, sourceUrl, files }, known) : cleanCategory(c.category, known),
+    sourceUrl,
+    tags: [],
+    notes: c.notes?.trim() ?? '',
+    files,
+    tech: [],
+    license: 'unknown',
+    ...picture,
+    ...clip,
+  }
 }
