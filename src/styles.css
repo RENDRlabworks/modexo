@@ -251,6 +251,7 @@ kbd {
   border-radius: var(--radius);
   background: var(--bg-subtle);
   color: var(--fg);
+  font-family: var(--font);
   font-size: 13px;
   font-weight: 500;
   line-height: 1;
