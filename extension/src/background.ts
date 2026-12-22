@@ -4,6 +4,7 @@ import {
   categoryList,
   dataUrlToBlob,
   getAppUrl,
+  linkApp,
   projectList,
   type CaptureInput,
   type ProjectRef,
@@ -253,6 +254,8 @@ chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({ id: 'open', title: 'Open Modexo', contexts: ['action'] })
   })
+  // Chrome drops the link to an address of one's own with every update.
+  getAppUrl().then(linkApp).catch(() => {})
   void updateBadge()
 })
 chrome.contextMenus.onClicked.addListener((info) => {
