@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { Entry, Project } from './types'
 import { newId } from './db'
 import { folderOn, folderSupported } from './folder'
@@ -617,6 +617,7 @@ export default function App() {
                   step={SIZE_STEP}
                   value={cardSize}
                   onChange={(e) => setCardSize(Number(e.target.value))}
+                  style={{ '--at': (cardSize - SIZE_MIN) / (SIZE_MAX - SIZE_MIN) } as CSSProperties}
                   aria-label="Card size"
                 />
               </label>

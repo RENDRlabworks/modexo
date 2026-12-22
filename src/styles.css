@@ -174,6 +174,10 @@ html.is-locked,
 html.is-locked body {
   overflow: hidden;
 }
+/* Where scroll bars take up room, their column stays outside every layer. It dims with the page. */
+html.is-locked {
+  background: color-mix(in srgb, var(--bg), #09090b 40%);
+}
 
 body {
   margin: 0;
@@ -1357,9 +1361,49 @@ input[type='search']::-webkit-search-decoration {
   gap: 8px;
   color: var(--fg-subtle);
 }
+/* The same thin line in every browser, filled up to the handle. --at is where the handle stands, 0 to 1. */
 .size-control input {
+  appearance: none;
   width: 110px;
-  accent-color: var(--accent);
+  height: 16px;
+  margin: 0;
+  border-radius: 8px;
+  background: none;
+  cursor: pointer;
+}
+.size-control input::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(
+    to right,
+    var(--accent) calc(8px + (100% - 16px) * var(--at)),
+    var(--border-strong) 0
+  );
+}
+.size-control input::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.size-control input::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border-strong);
+}
+.size-control input::-moz-range-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.size-control input::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
 }
 
 /* Chips ------------------------------------------------------------------ */
